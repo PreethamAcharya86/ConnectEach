@@ -6,6 +6,14 @@ import crypto from "crypto";
 import PDFDocument from 'pdfkit'
 import fs from 'fs'
 import sharp from "sharp";
+import { getCache, setCache } from "../utils/cache.js";
+import {
+    PROFILE_CACHE_KEYS,
+    PROFILE_CACHE_TTLS,
+    sanitizeProfileForCache,
+    sanitizeProfilesForCache,
+    invalidateProfileCaches,
+} from "../utils/profileCache.js";
 
 const convertUserDataToPDF = async (userData) => {
     const doc = new PDFDocument({ 
@@ -169,6 +177,7 @@ export const register = async(req,res) => {
         await newUser.save();
         const profile = new Profile({userId: newUser._id});
         await profile.save();
+        await invalidateProfileCaches({ username: newUser.username });
         res.status(201).json({message: "User registered successfully"});
     }catch(error) {
         res.status(500).json({ErrMsg: error.message});   
@@ -209,6 +218,7 @@ export const uploadProfilePicture = async(req,res) => {
         }
         user.profilePicture = req.file.filename;
         await user.save();
+        await invalidateProfileCaches({ username: user.username });
         return res.status(200).json({message: "Profile picture updated"});
     }catch(error) {
         return res.status(500).json({msg: error.message});
@@ -223,6 +233,7 @@ export const uploadBackgroundImage = async(req,res) => {
         }
         user.backgroundImage = req.file.filename;
         await user.save();
+        await invalidateProfileCaches({ username: user.username });
         return res.status(200).json({message: "Background Image updated"});
     }catch(error) {
         return res.status(500).json({msg: error.message});
@@ -249,8 +260,13 @@ export const updateUserProfile = async(req,res) => {
         if (existingUser && String(existingUser._id) !== String(user._id)) {
             return res.status(500).json({ ErrMsg: "User already exists!" });
         }
+        const previousUsername = user.username;
         Object.assign(user, newUserData);
         await user.save();
+        await invalidateProfileCaches({
+            username: user.username,
+            previousUsername,
+        });
 
         res.json({ message: "User Updated"});
 
@@ -295,6 +311,7 @@ export const updateProfileData = async(req, res) => {
         }
         Object.assign(profile, { ...newProfileData, education: profile.education, pastWork: profile.pastWork });
         await profile.save();
+        await invalidateProfileCaches({ username: user.username });
         res.json({ message: "Profile Updated"});
 
     }catch(error) {
@@ -317,6 +334,7 @@ export const deleteEducation = async(req,res) => {
         }
         profile.education = profile.education.filter((element) => element._id.toString() !== eduId)
         await profile.save();
+        await invalidateProfileCaches({ username: user.username });
         res.json({ message: "Education deleted successfully", education: profile.education });
     }catch(error) {
         res.status(500).json({message: error.message});
@@ -339,6 +357,7 @@ export const deleteWorkHistory = async(req,res) => {
         }
         profile.pastWork = profile.pastWork.filter((element) => element._id.toString() !== workId)
         await profile.save();
+        await invalidateProfileCaches({ username: user.username });
         res.json({ message: "Education deleted successfully", pastWork: profile.pastWork });
     }catch(error) {
         res.status(500).json({message: error.message});
@@ -348,8 +367,21 @@ export const deleteWorkHistory = async(req,res) => {
 
 export const getAllProfiles = async(req,res) => {
     try {
-        const profiles = await Profile.find().populate('userId', 'name email username profilePicture backgroundImage').sort({ createdAt: -1 })
-        res.json({ profiles });
+        const cachedProfiles = await getCache(PROFILE_CACHE_KEYS.ALL);
+        if (cachedProfiles !== null) {
+            res.set("X-Cache", "HIT");
+            return res.json({ profiles: cachedProfiles });
+        }
+
+        const profiles = await Profile.find()
+            .populate('userId', 'name email username profilePicture backgroundImage')
+            .sort({ createdAt: -1 });
+
+        const safeProfiles = sanitizeProfilesForCache(profiles);
+        await setCache(PROFILE_CACHE_KEYS.ALL, safeProfiles, PROFILE_CACHE_TTLS.ALL_PROFILES);
+
+        res.set("X-Cache", "MISS");
+        res.json({ profiles: safeProfiles });
     }catch(error) {
         res.status(500).json({message: error.message});
     }
@@ -479,13 +511,31 @@ export const acceptConnectionRequest = async(req,res) => {
 export const getUser_Profile = async(req,res) => {
     const { username } = req.query;
     try {
+        if (!username || !String(username).trim()) {
+            return res.status(400).json({ message: "Username is required!" });
+        }
+
+        const cacheKey = PROFILE_CACHE_KEYS.byUsername(username);
+        const cachedProfile = await getCache(cacheKey);
+        if (cachedProfile !== null) {
+            res.set("X-Cache", "HIT");
+            return res.json({ userProfile: cachedProfile });
+        }
+
         const user = await User.findOne({ username });
         if(!user) {
             return res.status(404).json({ message: "User not found!"});
         }
         const userProfile = await Profile.findOne({ userId: user._id })
             .populate('userId', 'name username email profilePicture backgroundImage');
-        return res.json({ userProfile });
+
+        const safeProfile = sanitizeProfileForCache(userProfile);
+        if (safeProfile) {
+            await setCache(cacheKey, safeProfile, PROFILE_CACHE_TTLS.USER_PROFILE);
+        }
+
+        res.set("X-Cache", "MISS");
+        return res.json({ userProfile: safeProfile });
     }catch(error) {
         return res.status(500).json({message: error.message});
     }
@@ -496,6 +546,14 @@ export const searchUser = async(req,res) => {
         if (!userData || userData.trim() === "") {
             return res.status(400).json({ ErrMsg: "Search content is required" });
         }
+
+        const cacheKey = PROFILE_CACHE_KEYS.search(userData);
+        const cachedResults = await getCache(cacheKey);
+        if (cachedResults !== null) {
+            res.set("X-Cache", "HIT");
+            return res.status(200).json(cachedResults);
+        }
+
         const users = await User.find({
             $or: [
                 { "username": { $regex: userData, $options: "i" } },
@@ -509,7 +567,12 @@ export const searchUser = async(req,res) => {
         const profiles = await Profile.find({
             userId: { $in: userIds },
         }).populate("userId", "name username email profilePicture backgroundImage").sort({ createdAt: -1 });
-        res.status(200).json(profiles);
+
+        const safeProfiles = sanitizeProfilesForCache(profiles);
+        await setCache(cacheKey, safeProfiles, PROFILE_CACHE_TTLS.SEARCH_PROFILES);
+
+        res.set("X-Cache", "MISS");
+        res.status(200).json(safeProfiles);
     } catch(error) {
         return res.status(500).json({msg: error.message});
     }
@@ -534,6 +597,7 @@ export const addSkills = async(req,res) => {
         }
         profile.skills.push(skill);
         await profile.save();
+        await invalidateProfileCaches({ username: user.username });
         return res.status(200).json({ message : "Skill added!"})
     }catch(error) {
         return res.status(500).json({msg: error.message});
@@ -558,6 +622,7 @@ export const removeSkills = async(req,res) => {
             { userId : user._id },
             { $pull : {skills : skill}}
         )
+        await invalidateProfileCaches({ username: user.username });
         return res.status(200).json({ message : "Skill removed!"})
     }catch(error) {
         return res.status(500).json({msg: error.message});
