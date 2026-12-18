@@ -94,7 +94,30 @@ If Redis is temporarily down during a write, `invalidateProfileCaches()` logs th
 
 ---
 
-## Stage 6: Verification Commands
+## Stage 7: Redis-Backed Distributed Rate Limiting
+
+Implemented in `backend/middleware/rateLimiter.js` using **`express-rate-limit`** + **`rate-limit-redis`** backed by the existing singleton Redis client (`getRedisClient().sendCommand(...)` in `backend/utils/redisClient.js`).
+
+### Why Redis-Backed Rate Limiting?
+- **Distributed & Persistent:** Unlike default in-memory counters, Redis stores rate-limit counters outside the Node.js process, so limits survive container restarts and scale across multiple backend instances.
+- **Fail-Open Resilience (`passOnStoreError: true`):** If Redis is temporarily unreachable, `express-rate-limit` allows requests through instead of failing with `500`.
+- **Health Check Exemption:** `generalApiLimiter` skips `/health` so Docker's `HEALTHCHECK` never triggers rate limits.
+- **CORS Header Exposure:** `backend/server.js` exposes `X-Cache`, `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset`, and `Retry-After` via `Access-Control-Expose-Headers`.
+
+### Rate Limiting Policies
+| Policy | Route / Scope | Limit | Window | Redis Key Prefix |
+| --- | --- | --- | --- | --- |
+| **Login** | `POST /login` | 5 requests | 15 minutes | `rl:login:` |
+| **Registration** | `POST /register` | 5 requests | 1 hour | `rl:register:` |
+| **User Search** | `GET /search-users` | 30 requests | 1 minute | `rl:user-search:` |
+| **Post Creation** | `POST /upload-post` | 10 requests | 1 minute | `rl:post-create:` |
+| **Comment Creation** | `POST /comment` | 20 requests | 1 minute | `rl:comment-create:` |
+| **Connection Requests** | `POST /send-connection-request` | 10 requests | 1 minute | `rl:connection-request:` |
+| **General API** | All other API routes (except `/health`) | 100 requests | 1 minute | `rl:general:` |
+
+---
+
+## Stage 8: Verification Commands
 
 ```bash
 # Check container health
@@ -108,4 +131,8 @@ curl -i http://localhost:5000/get-all-profiles
 # Inspect cached keys and TTL inside Redis
 docker compose exec redis redis-cli KEYS "profiles:*"
 docker compose exec redis redis-cli TTL "profiles:all"
+
+# Inspect rate limit headers and Redis keys
+curl -i http://localhost:5000/get-all-profiles
+docker compose exec redis redis-cli KEYS "rl:*"
 ```

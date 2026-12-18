@@ -7,14 +7,28 @@ import userRoutes from "./routes/user_routes.js";
 import teamRoutes from "./routes/team_routes.js";
 import aiRoutes from "./routes/ai_routes.js";
 import { connectRedis, disconnectRedis, pingRedis } from "./utils/redisClient.js";
+import { generalApiLimiter } from "./middleware/rateLimiter.js";
 
 dotenv.config();
 
 const app = express();
+app.set("trust proxy", 1);
+
+const exposedHeaders = [
+  "X-Cache",
+  "RateLimit-Limit",
+  "RateLimit-Remaining",
+  "RateLimit-Reset",
+  "Retry-After",
+];
 
 const corsOptions = process.env.CORS_ORIGIN
-  ? { origin: process.env.CORS_ORIGIN.split(",").map((o) => o.trim()), credentials: true }
-  : undefined;
+  ? {
+      origin: process.env.CORS_ORIGIN.split(",").map((o) => o.trim()),
+      credentials: true,
+      exposedHeaders,
+    }
+  : { exposedHeaders };
 
 app.use(cors(corsOptions));
 app.use(express.json());
@@ -36,6 +50,8 @@ app.get("/health", async (req, res) => {
     },
   });
 });
+
+app.use(generalApiLimiter);
 
 app.use(postRoutes);
 app.use(userRoutes);
