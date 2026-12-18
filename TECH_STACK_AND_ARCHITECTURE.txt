@@ -1,0 +1,211 @@
+================================================================================
+CONNECTEACH - END-TO-END TECH STACK, ARCHITECTURE & INTEGRATION GUIDE
+================================================================================
+
+1. PROJECT OVERVIEW
+--------------------------------------------------------------------------------
+ConnectEach is a full-stack professional networking and team collaboration
+platform. Users can register and log in, build professional profiles (skills,
+education, work history, profile/background images), polish bios with AI, export
+resumes as PDFs, connect with peers, publish posts with media/likes/comments,
+and collaborate inside teams with group chat.
+
+2. COMPLETE TECH STACK & PURPOSE IN THIS PROJECT
+--------------------------------------------------------------------------------
+
+[A] FRONTEND (./frontend)
+-------------------------
+1. Next.js 15.5.4 (Pages Router, output: "standalone")
+   - Purpose: React framework providing file-based routing, Server-Side
+     Rendering (SSR via getServerSideProps), and optimized production builds.
+   - Application in ConnectEach:
+     * Pages in frontend/src/pages/ (dashboard, discover, profile, teams,
+       myConnections, viewProfilePage/[username], team/[teamId], login).
+     * SSR pages (team/[teamId].jsx and viewProfilePage/[username].jsx) fetch
+       initial data on the server using clientServer.
+     * Configured with `output: "standalone"` in frontend/next.config.mjs so
+       the multi-stage Docker image ships only the minimal runtime bundle.
+
+2. React 19.1.0 & React DOM 19.1.0
+   - Purpose: Component-based UI rendering library.
+   - Application in ConnectEach: Powers all interactive pages, forms, modals,
+     and layouts (DashBoardLayout, UserLayout).
+
+3. Redux Toolkit 2.9.0 & React Redux 9.2.0
+   - Purpose: Centralized predictable state management and async thunks.
+   - Application in ConnectEach:
+     * frontend/src/config/redux/action/authAction/index.js
+     * frontend/src/config/redux/action/postAction/index.js
+     * frontend/src/config/redux/action/teamAction/index.js
+     Manages user auth state, posts feed, connections, and team state.
+
+4. Axios 1.12.2
+   - Purpose: Promise-based HTTP client for browser and Node.js.
+   - Application in ConnectEach:
+     * Configured in frontend/src/config/index.jsx as `clientServer`.
+     * Automatically selects the right backend URL:
+       - Browser (client-side): NEXT_PUBLIC_API_URL (default http://localhost:5000)
+       - Server (SSR inside Docker): INTERNAL_API_URL (http://backend:5000)
+
+5. Tailwind CSS 4.1.14 & PostCSS 8.5.6
+   - Purpose: Utility-first CSS framework for responsive styling.
+   - Application in ConnectEach: Styles all UI components, cards, and layouts.
+
+6. Supporting UI Libraries
+   - emoji-picker-react 4.15.1: Emoji selector for posts and team chats.
+   - react-spinners 0.17.0: Loading indicators during async API calls.
+
+[B] BACKEND (./backend)
+-----------------------
+1. Node.js 22 (ES Modules)
+   - Purpose: JavaScript runtime for the API server.
+   - Application in ConnectEach: Runs backend/server.js using native ES
+     module imports (`import ... from ...`) and native `fetch`.
+
+2. Express.js 4.18.2
+   - Purpose: Lightweight HTTP web framework for REST APIs and middleware.
+   - Application in ConnectEach:
+     * backend/server.js mounts CORS, JSON body parsing, static file serving
+       for `/uploads`, `/health` check endpoint, and 4 route modules:
+       - routes/user_routes.js (auth, profile, resume PDF, connections, skills)
+       - routes/posts_routes.js (feed, upload post, comments, likes)
+       - routes/team_routes.js (create/manage teams, team chat)
+       - routes/ai_routes.js (AI bio polishing and AI helpers)
+
+3. Mongoose 8.19.1 (with MongoDB 7 / MongoDB Atlas)
+   - Purpose: Object Data Modeling (ODM) library for MongoDB schemas/queries.
+   - Application in ConnectEach:
+     * Connects via `ATLASDB_URL` (supports both local Docker MongoDB and
+       MongoDB Atlas cloud clusters).
+     * Models in backend/models/:
+       - userModel.js
+       - profileModel.js
+       - postsModel.js
+       - commentModel.js
+       - connectionModel.js
+       - groupModel.js
+
+4. Redis (redis npm package + Redis 7 Alpine container)
+   - Purpose: Fast in-memory key-value store for caching and transient state.
+   - Application in ConnectEach:
+     * backend/utils/redisClient.js: Singleton Redis client configured via
+       `REDIS_URL` (or `REDIS_HOST`/`REDIS_PORT`/`REDIS_PASSWORD`), with
+       reconnect backoff, error handling (fails open without crashing Express),
+       `pingRedis()` for health checks, and `disconnectRedis()` for graceful
+       shutdown.
+     * backend/utils/cache.js: Reusable caching utility with configurable TTL
+       (`REDIS_CACHE_TTL`, default 300s), providing `getCache`, `setCache`,
+       `invalidateCache`, `invalidateCacheByPattern` (using non-blocking SCAN),
+       and `getOrSetCache`.
+
+5. Bcrypt 6.0.0 & Crypto
+   - Purpose: Password hashing and cryptographic token generation.
+   - Application in ConnectEach: Secures user passwords and session tokens in
+     backend/controllers/user.js.
+
+6. Multer 2.0.2
+   - Purpose: Multipart/form-data middleware for file uploads.
+   - Application in ConnectEach: Saves uploaded profile pictures, background
+     images, post media, and team images into `backend/uploads/`.
+
+7. Sharp 0.34.5
+   - Purpose: High-performance native image processing library (libvips).
+   - Application in ConnectEach: Preserved in backend/controllers/user.js for
+     image processing/resizing. Running backend on `node:22-slim` (Debian/glibc)
+     ensures Sharp native binaries work reliably inside Docker.
+
+8. PDFKit 0.17.2 (& pdf-creator-node 2.3.5)
+   - Purpose: Programmatic PDF generation.
+   - Application in ConnectEach: Preserved in backend/controllers/user.js
+     (`downloadProfile` / `/download-resume`) to generate downloadable PDF resumes.
+
+9. Groq AI API (via Node fetch in routes/ai_routes.js)
+   - Purpose: Fast LLM inference for profile enhancement.
+   - Application in ConnectEach: Powers `/polish-bio` and AI endpoints using
+     `GROQ_API_KEY`.
+
+10. CORS 2.8.5 & Dotenv 17.2.3
+    - Purpose: Cross-Origin Resource Sharing & `.env` loading.
+    - Application in ConnectEach: Allows browser requests from `CORS_ORIGIN`
+      (e.g., http://localhost:3000) and loads environment variables locally.
+
+[C] INFRASTRUCTURE & CONTAINERIZATION
+-------------------------------------
+1. Docker & Multi-Stage Builds
+   - frontend/Dockerfile:
+     * Stage 1 (`deps`): Installs npm dependencies with `npm ci`.
+     * Stage 2 (`builder`): Builds Next.js standalone bundle with
+       `NEXT_PUBLIC_API_URL` baked in at build time.
+     * Stage 3 (`runner`): Minimal `node:22-alpine` image running as non-root
+       `nextjs` user, containing only `.next/standalone`, `.next/static`, and
+       `public/`.
+   - backend/Dockerfile:
+     * Uses `node:22-slim` for native `sharp` and `bcrypt` compatibility.
+     * Installs production-only dependencies (`npm ci --omit=dev`).
+     * Runs as non-root `node` user with `/app/uploads` writable.
+     * Includes Docker `HEALTHCHECK` against `GET /health`.
+
+2. Docker Compose (docker-compose.yml)
+   - Orchestrates 4 services on a shared bridge network (`connecteach-network`):
+     * `mongodb` (mongo:7) with persistent volume `mongodb_data`
+     * `redis` (redis:7-alpine) with persistent volume `redis_data` and NO
+       host port exposure (internal network only)
+     * `backend` (Express API) with persistent volume `backend_uploads`,
+       waiting for `mongodb` and `redis` to pass health checks
+     * `frontend` (Next.js app), waiting for `backend` to pass its health check
+
+3. END-TO-END COMMUNICATION FLOW
+--------------------------------------------------------------------------------
+- Browser -> Frontend (http://localhost:3000)
+- Browser -> Backend API & Uploaded Images (http://localhost:5000 via NEXT_PUBLIC_API_URL)
+- Frontend SSR (inside Docker) -> Backend API (http://backend:5000 via INTERNAL_API_URL)
+- Backend -> MongoDB (mongodb://mongodb:27017/connecteach or Atlas ATLASDB_URL)
+- Backend -> Redis (redis://redis:6379 over internal connecteach-network)
+
+4. SUMMARY OF CHANGES MADE
+--------------------------------------------------------------------------------
+1. backend/utils/redisClient.js: Added reusable Redis connection manager with
+   env var config, error handling, ping check, and graceful disconnect.
+2. backend/utils/cache.js: Added reusable cache utility (getCache, setCache,
+   invalidateCache, invalidateCacheByPattern, getOrSetCache) with configurable
+   TTL. Existing endpoints were intentionally left uncached until response
+   patterns and invalidation rules are designed; auth/personalized data should
+   never be blindly cached.
+3. backend/server.js: Integrated Redis startup connection, `GET /health`
+   reporting MongoDB & Redis status, configurable `CORS_ORIGIN`, Atlas/local
+   MongoDB fallback, and `SIGINT`/`SIGTERM` graceful shutdown.
+4. backend/package.json: Added `"start": "node server.js"` and `redis` dependency.
+5. frontend/next.config.mjs: Enabled `output: "standalone"` for Docker.
+6. frontend/src/config/index.jsx: Replaced hardcoded Render URL with
+   environment-aware `NEXT_PUBLIC_API_URL` (browser) and `INTERNAL_API_URL`
+   (SSR inside Docker).
+7. Added `backend/Dockerfile`, `frontend/Dockerfile`, `backend/.dockerignore`,
+   `frontend/.dockerignore`, `docker-compose.yml`, and `.env.example`.
+8. Updated `README.md` with Docker setup, env vars, and `cmd` commands.
+
+5. COMMON COMMANDS (WINDOWS CMD)
+--------------------------------------------------------------------------------
+Build and start all containers:
+  docker compose up --build -d
+
+Start existing containers:
+  docker compose up -d
+
+Inspect container status & health:
+  docker compose ps
+
+View logs:
+  docker compose logs -f
+
+Test backend health (MongoDB + Redis):
+  curl http://localhost:5000/health
+
+Test Redis inside Docker network:
+  docker compose exec redis redis-cli ping
+
+Stop containers (keep data):
+  docker compose down
+
+Stop containers and delete volumes:
+  docker compose down -v
+================================================================================

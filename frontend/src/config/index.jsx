@@ -1,9 +1,14 @@
 import axios from "axios";
 
-export const BASE_URL = "https://connecteach.onrender.com";
+const isServer = typeof window === "undefined";
+
+export const BASE_URL =
+  process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
+
+const SERVER_API_URL = process.env.INTERNAL_API_URL || BASE_URL;
 
 const clientServer = axios.create({
-    baseURL: BASE_URL,
-})
+  baseURL: isServer ? SERVER_API_URL : BASE_URL,
+});
 
-export default clientServer
+export default clientServer;
