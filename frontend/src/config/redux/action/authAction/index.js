@@ -23,7 +23,7 @@ export const loginUser = createAsyncThunk(
             
         }catch(error) {
             console.log(error.message)
-            return thunkAPI.rejectWithValue(error.response.data)
+            return thunkAPI.rejectWithValue(error.response?.data || { ErrMsg: error.message || "Login failed" })
         }
     }
 )
@@ -45,7 +45,7 @@ export const registerUser = createAsyncThunk(
             return thunkAPI.fulfillWithValue(response.data);
             
         }catch(error) {
-            return thunkAPI.rejectWithValue(error.response.data)
+            return thunkAPI.rejectWithValue(error.response?.data || { ErrMsg: error.message || "Registration failed" })
         }
     }
 )
@@ -91,7 +91,7 @@ export const sendConnectionRequest = createAsyncThunk(
             thunkAPI.dispatch(getConnectionRequest({ token: user.token }))
             return thunkAPI.fulfillWithValue(response.data)
         }catch(error) {
-            return thunkAPI.rejectWithValue(error.response.data)
+            return thunkAPI.rejectWithValue(error.response?.data || { ErrMsg: error.message || "Registration failed" })
         }
     }
 )
@@ -107,7 +107,7 @@ export const getConnectionRequest = createAsyncThunk(
             })
             return thunkAPI.fulfillWithValue(response.data)
         }catch(error) {
-            return thunkAPI.rejectWithValue(error.response.data)
+            return thunkAPI.rejectWithValue(error.response?.data || { ErrMsg: error.message || "Registration failed" })
         }
     }
 )
@@ -123,7 +123,7 @@ export const getMyConnections = createAsyncThunk(
             })
             return thunkAPI.fulfillWithValue(response.data)
         }catch(error) {
-            return thunkAPI.rejectWithValue(error.response.data)
+            return thunkAPI.rejectWithValue(error.response?.data || { ErrMsg: error.message || "Registration failed" })
         }
     }
 )
@@ -143,7 +143,7 @@ export const acceptConnection = createAsyncThunk(
             return thunkAPI.fulfillWithValue(response.data);
             
         }catch(error) {
-            return thunkAPI.rejectWithValue(error.response.data)
+            return thunkAPI.rejectWithValue(error.response?.data || { ErrMsg: error.message || "Registration failed" })
         }
     }
 )

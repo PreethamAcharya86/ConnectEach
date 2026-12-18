@@ -31,10 +31,12 @@ export default function LoginComponent() {
     }, [authState.logedIn, authState.isTokenThere]);
 
     useEffect(() => {
-        setTimeout(() => {
-            dispatch(authEmptyMessage())
+        if (!authState.message) return;
+        const timer = setTimeout(() => {
+            dispatch(authEmptyMessage());
         }, 5000);
-    },[authState.message])
+        return () => clearTimeout(timer);
+    },[authState.message, dispatch])
     return (
             <div className="min-h-screen flex justify-center items-center bg-gradient-to-br from-blue-100 via-white to-blue-200 px-4">
                 <div className="w-full max-w-5xl bg-white/70 backdrop-blur-lg shadow-2xl rounded-2xl overflow-hidden grid md:grid-cols-2">
@@ -64,17 +66,23 @@ export default function LoginComponent() {
                             authState.message && 
                             <div className='flex w-full'>
                                 {
+                                typeof authState.message === "string" &&
+                                    <p className={`${authState.isError ? "text-red-500" : "text-green-500"} font-semibold w-full text-center text-sm`}>
+                                        {authState.message}
+                                    </p>
+                                }
+                                {
                                 authState?.message?.ErrMsg &&
-                                    <p className='text-red-500 font-semibold w-full text-center'>
+                                    <p className='text-red-500 font-semibold w-full text-center text-sm'>
                                         {authState.message.ErrMsg}
                                     </p>
-                            }
-                            {
-                                authState?.message?.message &&
-                                <p className='font-semibold w-full text-green-500 text-center'>
+                                }
+                                {
+                                !authState?.message?.ErrMsg && authState?.message?.message &&
+                                <p className='font-semibold w-full text-green-500 text-center text-sm'>
                                     {authState.message.message}
                                 </p>
-                            }
+                                }
                             </div>
                         }
 

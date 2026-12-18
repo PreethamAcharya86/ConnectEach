@@ -16,7 +16,6 @@ function createRedisRateLimiter({ prefix, windowMs, limit, message, skip }) {
     skip,
     message: {
       ErrMsg: message,
-      message,
     },
     store: new RedisStore({
       prefix: `rl:${prefix}:`,
