@@ -1,12 +1,13 @@
 import Posts from "../models/postsModel.js";
 import User from "../models/userModel.js";
 import Comment from "../models/commentModel.js";
+import { findUserByToken } from "../utils/sessionManager.js";
 
 
 export const createPost = async(req,res) => {
     const { token } = req.body;
     try {
-        const user = await User.findOne({ token });
+        const user = await findUserByToken(token);
         if(!user) {
             return res.status(404).json({ ErrMsg: "User not found!"});
         }
@@ -36,7 +37,7 @@ export const getAllPost = async(req, res) => {
 export const deletePost = async(req, res) => {
     const { token, postId } = req.body;
     try {
-        const user = await User.findOne({ token }).select("_id");
+        const user = await findUserByToken(token).select("_id");
         if(!user) {
             return res.status(404).json({ ErrMsg: "User not found!" });
         }
@@ -61,7 +62,7 @@ export const deletePost = async(req, res) => {
 export const commentPost = async(req,res) => {
     const { token, postId, body } = req.body;
     try {
-        const user = await User.findOne({ token }).select("_id");
+        const user = await findUserByToken(token).select("_id");
         if(!user) {
             return res.status(404).json({ ErrMsg: "User not found!" });
         }
@@ -99,7 +100,7 @@ export const get_comments_by_post = async(req,res) => {
 export const delete_comment = async(req,res) => {
     const { token, commentId } = req.body;
     try {
-        const user = await User.findOne({ token }).select("_id");
+        const user = await findUserByToken(token).select("_id");
         if(!user) {
             return res.status(404).json({ ErrMsg: "User not found!" });
         }
@@ -120,7 +121,7 @@ export const delete_comment = async(req,res) => {
 export const likePost = async(req,res) => {
     const { token, postId } = req.body;
     try {
-        const user = await User.findOne({ token }).select("_id");
+        const user = await findUserByToken(token).select("_id");
         if(!user) {
             return res.status(404).json({ ErrMsg: "User not found!" });
         }

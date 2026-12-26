@@ -13,6 +13,12 @@ export const loginUser = createAsyncThunk(
             });
             if (response.data.token) {
                 localStorage.setItem("token", response.data.token);
+                if (response.data.refreshToken) {
+                    localStorage.setItem("refreshToken", response.data.refreshToken);
+                }
+                if (response.data.sessionId) {
+                    localStorage.setItem("sessionId", response.data.sessionId);
+                }
             } else {
                 return thunkAPI.rejectWithValue({
                     message: "Login failed"

@@ -6,6 +6,7 @@ import postRoutes from "./routes/posts_routes.js";
 import userRoutes from "./routes/user_routes.js";
 import teamRoutes from "./routes/team_routes.js";
 import aiRoutes from "./routes/ai_routes.js";
+import authRoutes from "./routes/auth_routes.js";
 import { connectRedis, disconnectRedis, pingRedis } from "./utils/redisClient.js";
 import { generalApiLimiter } from "./middleware/rateLimiter.js";
 
@@ -57,6 +58,7 @@ app.use(postRoutes);
 app.use(userRoutes);
 app.use(teamRoutes);
 app.use(aiRoutes);
+app.use(authRoutes);
 
 const connectData = async () => {
   const mongoUri = process.env.ATLASDB_URL || process.env.MONGODB_URI;

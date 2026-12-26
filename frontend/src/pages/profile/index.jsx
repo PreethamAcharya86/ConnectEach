@@ -24,10 +24,64 @@ export default function profilePage() {
     const [copy, setCopy] = useState("");
     const [skill, setSkill] = useState("")
     const [showAddSkill, setShowAddSkill] = useState(false);
+    const [sessions, setSessions] = useState([]);
+    const [sessionsLoading, setSessionsLoading] = useState(false);
+    const [sessionMsg, setSessionMsg] = useState("");
 
     const authState = useSelector((state) => state.auth);   
     const postState = useSelector((state) => state.posts);
     const dispatch = useDispatch();
+
+    const fetchSessions = async () => {
+        const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
+        if (!token) return;
+        setSessionsLoading(true);
+        try {
+            const res = await clientServer.get("/auth/sessions", { params: { token } });
+            setSessions(res.data?.sessions || []);
+        } catch {
+            // Keep existing UI unaffected if sessions fail to load
+        } finally {
+            setSessionsLoading(false);
+        }
+    };
+
+    useEffect(() => {
+        fetchSessions();
+    }, []);
+
+    const handleRevokeSession = async (sessionId, isCurrent) => {
+        const token = localStorage.getItem("token");
+        if (!token) return;
+        try {
+            await clientServer.delete(`/auth/sessions/${sessionId}`, { params: { token } });
+            if (isCurrent) {
+                localStorage.removeItem("token");
+                localStorage.removeItem("refreshToken");
+                localStorage.removeItem("sessionId");
+                router.push("/login");
+                return;
+            }
+            setSessionMsg("Device session revoked.");
+            fetchSessions();
+        } catch (err) {
+            setSessionMsg(err?.response?.data?.ErrMsg || "Failed to revoke session.");
+        }
+    };
+
+    const handleLogoutAllDevices = async () => {
+        const token = localStorage.getItem("token");
+        if (!token) return;
+        try {
+            await clientServer.post("/auth/logout-all", { token });
+            localStorage.removeItem("token");
+            localStorage.removeItem("refreshToken");
+            localStorage.removeItem("sessionId");
+            router.push("/login");
+        } catch (err) {
+            setSessionMsg(err?.response?.data?.ErrMsg || "Failed to log out from all devices.");
+        }
+    };
 
     const updatePicture = async () => {
         const formData = new FormData();
@@ -717,6 +771,60 @@ export default function profilePage() {
                                         Create a Post
                                     </button>
                                 )}
+                            </div>
+                        )}
+                    </div>
+
+                    {/* Active Device Sessions & Security */}
+                    <div className='bg-white rounded-2xl shadow-sm border border-slate-200/80 p-5 sm:p-6 flex flex-col gap-4 mt-2'>
+                        <div className='flex flex-wrap items-center justify-between gap-3'>
+                            <div>
+                                <h3 className='text-lg font-bold text-slate-800'>Active Device Sessions</h3>
+                                <p className='text-xs text-slate-500'>Manage devices currently signed into your account.</p>
+                            </div>
+                            <button
+                                type='button'
+                                onClick={handleLogoutAllDevices}
+                                className='px-3.5 py-2 bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 rounded-xl text-xs font-semibold transition cursor-pointer'
+                            >
+                                Logout All Devices
+                            </button>
+                        </div>
+
+                        {sessionMsg && (
+                            <p className='text-xs font-medium text-blue-600'>{sessionMsg}</p>
+                        )}
+
+                        {sessionsLoading ? (
+                            <p className='text-xs text-slate-400'>Loading active sessions...</p>
+                        ) : sessions.length === 0 ? (
+                            <p className='text-xs text-slate-400'>No active sessions found.</p>
+                        ) : (
+                            <div className='flex flex-col gap-2.5'>
+                                {sessions.map((s) => (
+                                    <div key={s.sessionId} className='flex items-center justify-between gap-3 p-3 rounded-xl border border-slate-200/80 bg-slate-50/70'>
+                                        <div className='flex flex-col gap-0.5'>
+                                            <div className='flex items-center gap-2'>
+                                                <span className='text-sm font-semibold text-slate-800'>{s.deviceName}</span>
+                                                {s.isCurrent && (
+                                                    <span className='px-2 py-0.5 text-[10px] font-semibold bg-green-100 text-green-700 rounded-full'>
+                                                        Current Device
+                                                    </span>
+                                                )}
+                                            </div>
+                                            <span className='text-xs text-slate-500'>
+                                                IP: {s.ip || "Unknown"} · Last active: {new Date(s.lastActiveAt).toLocaleString()}
+                                            </span>
+                                        </div>
+                                        <button
+                                            type='button'
+                                            onClick={() => handleRevokeSession(s.sessionId, s.isCurrent)}
+                                            className='px-3 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-50 border border-red-200 rounded-lg transition cursor-pointer'
+                                        >
+                                            {s.isCurrent ? "Logout" : "Revoke"}
+                                        </button>
+                                    </div>
+                                ))}
                             </div>
                         )}
                     </div>

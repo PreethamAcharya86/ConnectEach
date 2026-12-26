@@ -5,6 +5,7 @@ import { useDispatch, useSelector } from 'react-redux';
 import { reset } from '@/config/redux/reducer/authReducer';
 import { getAboutUser } from '@/config/redux/action/authAction';
 import { teamReset } from '@/config/redux/reducer/teamReducer';
+import clientServer from '@/config';
 
 export default function NavBarComponent(){
     const router = useRouter();
@@ -59,8 +60,14 @@ export default function NavBarComponent(){
                 { 
                     authState.profileFetched && authState.profileFetched? 
                     <div className=' rounded-lg p-0.5 flex'>
-                        <div className='flex p-1.5 border-2 hover:bg-red-100 transition delay-50 hover:border-red-500 justify-center rounded-lg items-center cursor-pointer' onClick={() => {
-                            localStorage.removeItem("token")
+                        <div className='flex p-1.5 border-2 hover:bg-red-100 transition delay-50 hover:border-red-500 justify-center rounded-lg items-center cursor-pointer' onClick={async () => {
+                            const token = localStorage.getItem("token");
+                            if (token) {
+                                await clientServer.post("/auth/logout", { token }).catch(() => {});
+                            }
+                            localStorage.removeItem("token");
+                            localStorage.removeItem("refreshToken");
+                            localStorage.removeItem("sessionId");
                             dispatch(teamReset());
                             router.push("/login");
                             dispatch(reset());

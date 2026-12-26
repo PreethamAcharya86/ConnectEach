@@ -1,5 +1,6 @@
 import Team from "../models/groupModel.js";
 import User from "../models/userModel.js";
+import { findUserByToken } from "../utils/sessionManager.js";
 
 export const createTeam = async(req,res) => {
     const { token, teamName } = req.body;
@@ -7,7 +8,7 @@ export const createTeam = async(req,res) => {
         return res.status(400).json({ ErrMsg: "Some parameters are missing" });
     }
     try {
-        const user = await User.findOne({ token });
+        const user = await findUserByToken(token);
         if(!user) {
             return res.status(404).json({ ErrMsg: "User not found!"});
         }
@@ -27,7 +28,7 @@ export const createTeam = async(req,res) => {
 export const postChat = async(req,res) => {
     const{ token, teamId, body } = req.body;
     try {
-        const user = await User.findOne({ token });
+        const user = await findUserByToken(token);
         if(!user) {
             return res.status(404).json({ msg: "User not found!"});
         }
@@ -48,7 +49,7 @@ export const postChat = async(req,res) => {
 export const deleteChat = async(req,res) => {
     const {token, teamId, chatId} = req.body;
     try {
-        const user = await User.findOne({ token });
+        const user = await findUserByToken(token);
         if(!user) {
             return res.status(404).json({ ErrMsg : "user not found!" })
         }
@@ -84,7 +85,7 @@ export const deleteTeam = async(req,res) => {
         return res.status(400).json({ ErrMsg: "Some parameters are missing" });
     }
     try{
-        const user = await User.findOne({ token });
+        const user = await findUserByToken(token);
         if(!user) {
             return res.status(404).json({ ErrMsg : "user not found!" })
         }
@@ -104,7 +105,7 @@ export const deleteTeam = async(req,res) => {
 export const getMyTeam = async(req,res) => {
     const { token } = req.query;
     try {
-        const user = await User.findOne({ token });
+        const user = await findUserByToken(token);
         if(!user) {
             return res.status(404).json({ msg : "user not found!" });
         }
@@ -140,7 +141,7 @@ export const addTeamMembers = async(req,res) => {
         return res.status(400).json({ ErrMsg: "Some parameters are missing" });
     }
     try {
-        const user = await User.findOne({ token });
+        const user = await findUserByToken(token);
         if(!user) {
             return res.status(404).json({ ErrMsg : "user not found!" });
         }
@@ -169,7 +170,7 @@ export const removeTeamMember = async(req,res) => {
         return res.status(400).json({ ErrMsg: "Some parameters are missing" });
     }
     try{
-        const user = await User.findOne({ token });
+        const user = await findUserByToken(token);
         if(!user) {
             return res.status(404).json({ ErrMsg : "user not found!" })
         }

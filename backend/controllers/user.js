@@ -14,6 +14,7 @@ import {
     sanitizeProfilesForCache,
     invalidateProfileCaches,
 } from "../utils/profileCache.js";
+import { createSession, findUserByToken } from "../utils/sessionManager.js";
 
 const convertUserDataToPDF = async (userData) => {
     const doc = new PDFDocument({ 
@@ -200,10 +201,21 @@ export const login = async(req,res) => {
             return res.status(400).json({ErrMsg: "Invalid password"});
         }
         
-        const token = crypto.randomBytes(32).toString("hex");
-        await User.updateOne({_id: user._id}, { token });
+        const session = await createSession({
+            userId: user._id,
+            userAgent: req.headers["user-agent"],
+            ip: req.ip,
+            deviceName: req.body?.deviceName,
+        });
+        await User.updateOne({ _id: user._id }, { token: session.accessToken });
 
-        res.json({ token: token });
+        res.json({
+            token: session.accessToken,
+            accessToken: session.accessToken,
+            refreshToken: session.refreshToken,
+            sessionId: session.sessionId,
+            expiresIn: session.expiresIn,
+        });
     }catch(error) {
         res.status(500).json({ErrMsg: error.message});
     }
@@ -212,7 +224,7 @@ export const login = async(req,res) => {
 export const uploadProfilePicture = async(req,res) => {
     try {
         const { token } = req.body;
-        const user = await User.findOne({token});
+        const user = await findUserByToken(token);
         if(!user) {
             return res.status(404).json({ErrMsg: "User not found"});
         }
@@ -227,7 +239,7 @@ export const uploadProfilePicture = async(req,res) => {
 export const uploadBackgroundImage = async(req,res) => {
     try {
         const { token } = req.body;
-        const user = await User.findOne({token});
+        const user = await findUserByToken(token);
         if(!user) {
             return res.status(404).json({ErrMsg: "User not found"});
         }
@@ -243,7 +255,7 @@ export const uploadBackgroundImage = async(req,res) => {
 export const updateUserProfile = async(req,res) => {
     const {token, ...newUserData} = req.body;
     try { 
-        const user = await User.findOne({token: token});
+        const user = await findUserByToken(token);
         if(!user) {
             return res.status(404).json({ErrMsg : "User not found!"});
         }
@@ -278,7 +290,7 @@ export const updateUserProfile = async(req,res) => {
 export const getUserAndProfile = async(req,res) => {
     try {
         const { token } = req.query;
-        const user = await User.findOne({token: token})
+        const user = await findUserByToken(token)
         if(!user) {
             return res.status(404).json({message: "User not found"});
         }
@@ -295,7 +307,7 @@ export const getUserAndProfile = async(req,res) => {
 export const updateProfileData = async(req, res) => {
     try {
         const { token, ...newProfileData } = req.body;
-        const user = await User.findOne({ token });
+        const user = await findUserByToken(token);
         if(!user) {
             return res.status(404).json({message : "User not found!"});
         }
@@ -324,7 +336,7 @@ export const deleteEducation = async(req,res) => {
         if(!token || !eduId) {
             return res.status(400).json({ message: "Some parameters missing" });
         }
-        const user = await User.findOne({ token });
+        const user = await findUserByToken(token);
         if(!user) {
             return res.status(404).json({message : "Profile not found!"});
         }
@@ -347,7 +359,7 @@ export const deleteWorkHistory = async(req,res) => {
         if(!token || !workId) {
             return res.status(400).json({ message: "Some parameters missing" });
         }
-        const user = await User.findOne({ token });
+        const user = await findUserByToken(token);
         if(!user) {
             return res.status(404).json({message : "Profile not found!"});
         }
@@ -413,7 +425,7 @@ export const downloadProfile = async(req,res) => {
 export const sendConnectionRequest = async(req,res) => {
     const { token, connectionId } = req.body;
     try {
-        const user = await User.findOne({ token });
+        const user = await findUserByToken(token);
         if(!user) {
             return res.status(404).json({ErrMsg: "User not found"});
         }
@@ -444,7 +456,7 @@ export const sendConnectionRequest = async(req,res) => {
 export const getConnectionRequests = async(req,res) => {
     const { token } = req.query;
     try {
-        const user = await User.findOne({ token });
+        const user = await findUserByToken(token);
         if(!user) {
             return res.status(404).json({ErrMsg: "User not found"});
         }
@@ -458,7 +470,7 @@ export const getConnectionRequests = async(req,res) => {
 export const myConnections = async(req,res) => {
     const { token } = req.query;
     try {
-        const user = await User.findOne({ token });
+        const user = await findUserByToken(token);
         if(!user) {
             return res.status(404).json({ErrMsg: "User not found"});
         }
@@ -473,7 +485,7 @@ export const myConnections = async(req,res) => {
 export const acceptConnectionRequest = async(req,res) => {
     const { token, requestId, action_type } = req.body;
     try {
-        const user = await User.findOne({ token });
+        const user = await findUserByToken(token);
         if(!user) {
             return res.status(404).json({ErrMsg: "User not found"});
         }  
@@ -583,7 +595,7 @@ export const addSkills = async(req,res) => {
         return res.status(400).json({ Err: "Please fill skill" });
     }
     try {
-        const user = await User.findOne({ token });
+        const user = await findUserByToken(token);
         if(!user) {
             return res.status(404).json({ ErrMsg : "User not found!"})
         }
@@ -609,7 +621,7 @@ export const removeSkills = async(req,res) => {
         return res.status(400).json({ Err: "Please fill skill" });
     }
     try {
-        const user = await User.findOne({ token });
+        const user = await findUserByToken(token);
         if(!user) {
             return res.status(404).json({ ErrMsg : "User not found!"})
         }
