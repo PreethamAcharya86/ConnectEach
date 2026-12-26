@@ -5,7 +5,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import styles from './style.module.css';
 import { useDispatch, useSelector } from 'react-redux';
 import { addMembers, deleteChat, deleteTeam, getChat, getMyTeam, getTeam, postChat, removeMember } from '@/config/redux/action/teamAction';
+import { appendTeamMessage, removeTeamMessage } from '@/config/redux/reducer/teamReducer';
 import { getAboutUser, getMyConnections } from '@/config/redux/action/authAction';
+import { useSocket } from '@/context/SocketContext';
 import { useRouter } from 'next/router';
 
 export default function index({ teamData }) {
@@ -18,6 +20,9 @@ export default function index({ teamData }) {
     });
     const [selected, setSelected] = useState([]);
     const [showAddMember, setShowAddMember] = useState(false);
+    const [typingUsers, setTypingUsers] = useState({});
+    const [teamActivity, setTeamActivity] = useState("");
+    const typingTimeoutRef = useRef(null);
 
     const dispatch = useDispatch();
     const router = useRouter();
@@ -26,6 +31,16 @@ export default function index({ teamData }) {
 
     const authState = useSelector((state) => state.auth);
     const teamState = useSelector((state) => state.team);
+    const { socket, connected, presenceMap, queryPresence } = useSocket();
+
+    const formatLastSeen = (iso) => {
+        if (!iso) return "Offline";
+        const diffSec = Math.floor((Date.now() - new Date(iso).getTime()) / 1000);
+        if (diffSec < 60) return "Last seen just now";
+        if (diffSec < 3600) return `Last seen ${Math.floor(diffSec / 60)}m ago`;
+        if (diffSec < 86400) return `Last seen ${Math.floor(diffSec / 3600)}h ago`;
+        return `Last seen ${new Date(iso).toLocaleDateString()}`;
+    };
 
     useEffect(() => {
         bottomRef.current?.scrollIntoView({
@@ -48,6 +63,81 @@ export default function index({ teamData }) {
         }
     },[teamData?._id])
 
+    // Real-time Socket.IO room subscription for chat, typing, and team activity
+    useEffect(() => {
+        if (!socket || !connected || !teamData?._id) return;
+        const tid = String(teamData._id);
+
+        socket.emit("team:join", { teamId: tid });
+
+        const onNewMessage = (payload) => {
+            if (payload?.teamId === tid && payload?.message) {
+                dispatch(appendTeamMessage(payload.message));
+            }
+        };
+        const onMessageDeleted = (payload) => {
+            if (payload?.teamId === tid && payload?.chatId) {
+                dispatch(removeTeamMessage(payload.chatId));
+            }
+        };
+        const onMembersUpdated = (payload) => {
+            if (payload?.teamId === tid) {
+                dispatch(getTeam({ teamId: tid }));
+            }
+        };
+        const onActivity = (payload) => {
+            if (payload?.teamId === tid && payload?.summary) {
+                setTeamActivity(payload.summary);
+                setTimeout(() => setTeamActivity(""), 4000);
+            }
+        };
+        const onTyping = (payload) => {
+            if (payload?.teamId !== tid || !payload?.userId) return;
+            setTypingUsers((prev) => {
+                const next = { ...prev };
+                if (payload.isTyping) {
+                    next[payload.userId] = payload.name || "Someone";
+                } else {
+                    delete next[payload.userId];
+                }
+                return next;
+            });
+        };
+        const onTeamDeleted = (payload) => {
+            if (payload?.teamId === tid) {
+                router.push("/teams");
+            }
+        };
+
+        socket.on("team:new_message", onNewMessage);
+        socket.on("team:message_deleted", onMessageDeleted);
+        socket.on("team:members_updated", onMembersUpdated);
+        socket.on("team:activity", onActivity);
+        socket.on("team:typing", onTyping);
+        socket.on("team:deleted", onTeamDeleted);
+
+        return () => {
+            socket.emit("team:leave", { teamId: tid });
+            socket.off("team:new_message", onNewMessage);
+            socket.off("team:message_deleted", onMessageDeleted);
+            socket.off("team:members_updated", onMembersUpdated);
+            socket.off("team:activity", onActivity);
+            socket.off("team:typing", onTyping);
+            socket.off("team:deleted", onTeamDeleted);
+        };
+    }, [socket, connected, teamData?._id, dispatch, router]);
+
+    // Query Redis presence for team creator & members
+    useEffect(() => {
+        if (!connected) return;
+        const memberIds = (teamState?.teamMembers?.members || []).map((m) => m._id);
+        const creatorId = teamData?.createdBy?._id;
+        const allIds = [creatorId, ...memberIds].filter(Boolean);
+        if (allIds.length > 0) {
+            queryPresence(allIds);
+        }
+    }, [connected, teamState?.teamMembers?.members, teamData?.createdBy?._id, queryPresence]);
+
     return (
         <UserLayout>
             <DashBoardLayout>
@@ -63,9 +153,16 @@ export default function index({ teamData }) {
                             />
                             <div>
                                 <h2 className='font-bold text-slate-900 text-lg leading-tight'>{teamData?.teamName}</h2>
-                                <p className='text-xs font-medium text-slate-500'>
-                                    {teamState?.teamMembers?.members?.length || 0} {teamState?.teamMembers?.members?.length === 1 ? 'member' : 'members'}
-                                </p>
+                                <div className='flex items-center gap-2'>
+                                    <p className='text-xs font-medium text-slate-500'>
+                                        {teamState?.teamMembers?.members?.length || 0} {teamState?.teamMembers?.members?.length === 1 ? 'member' : 'members'}
+                                    </p>
+                                    {teamActivity && (
+                                        <span className='text-[11px] font-medium text-blue-600 bg-blue-50 px-2 py-0.5 rounded-full'>
+                                            {teamActivity}
+                                        </span>
+                                    )}
+                                </div>
                             </div>
                         </div>
                         
@@ -206,6 +303,11 @@ export default function index({ teamData }) {
 
                     {/* Input Bar */}
                     <div className='p-3 bg-white border-t border-slate-100 shrink-0'>
+                        {Object.keys(typingUsers).length > 0 && (
+                            <p className='text-[11px] font-medium text-blue-600 px-2 pb-1.5 animate-pulse'>
+                                {Object.values(typingUsers).join(", ")} {Object.keys(typingUsers).length === 1 ? "is" : "are"} typing...
+                            </p>
+                        )}
                         <form 
                             onSubmit={(e) => {
                                 e.preventDefault();
@@ -215,6 +317,9 @@ export default function index({ teamData }) {
                                         teamId : teamData._id,
                                         body: message
                                     }));
+                                    if (socket && connected && teamData?._id) {
+                                        socket.emit("team:typing", { teamId: teamData._id, isTyping: false });
+                                    }
                                     setMessage("");
                                 }
                             }}
@@ -225,7 +330,17 @@ export default function index({ teamData }) {
                                 className="flex-1 bg-slate-50 border border-slate-200 focus:bg-white text-slate-800 text-sm placeholder-slate-400 rounded-xl px-4 py-2.5 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all"
                                 placeholder="Write a message..."
                                 value={message}
-                                onChange={(e) => setMessage(e.target.value)}
+                                onChange={(e) => {
+                                    const val = e.target.value;
+                                    setMessage(val);
+                                    if (socket && connected && teamData?._id) {
+                                        socket.emit("team:typing", { teamId: teamData._id, isTyping: val.trim().length > 0 });
+                                        if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+                                        typingTimeoutRef.current = setTimeout(() => {
+                                            socket.emit("team:typing", { teamId: teamData._id, isTyping: false });
+                                        }, 2000);
+                                    }
+                                }}
                             />
                             <button 
                                 type="submit"
@@ -320,12 +435,23 @@ export default function index({ teamData }) {
                                                                                 router.push(`/viewProfilePage/${user.username}`) 
                                                                             }}
                                                                         >
-                                                                            <img 
-                                                                                src={`${BASE_URL}/${user?.profilePicture}`} 
-                                                                                alt={user.name} 
-                                                                                className='h-8 w-8 rounded-full object-cover shrink-0 border border-slate-200'
-                                                                            />
-                                                                            <p className='text-sm font-medium text-slate-700 truncate group-hover:text-blue-600 transition'>{user.name}</p>
+                                                                            <div className='relative shrink-0'>
+                                                                                <img 
+                                                                                    src={`${BASE_URL}/${user?.profilePicture}`} 
+                                                                                    alt={user.name} 
+                                                                                    className='h-8 w-8 rounded-full object-cover border border-slate-200'
+                                                                                />
+                                                                                <span
+                                                                                    className={`absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full ring-2 ring-white ${presenceMap[String(user._id)]?.online ? "bg-green-500" : "bg-slate-300"}`}
+                                                                                    title={presenceMap[String(user._id)]?.online ? "Online" : formatLastSeen(presenceMap[String(user._id)]?.lastSeen)}
+                                                                                />
+                                                                            </div>
+                                                                            <div className='flex flex-col min-w-0'>
+                                                                                <p className='text-sm font-medium text-slate-700 truncate group-hover:text-blue-600 transition'>{user.name}</p>
+                                                                                <p className='text-[10px] text-slate-400 truncate'>
+                                                                                    {presenceMap[String(user._id)]?.online ? "Online" : formatLastSeen(presenceMap[String(user._id)]?.lastSeen)}
+                                                                                </p>
+                                                                            </div>
                                                                         </div>
                                                                         {
                                                                             authState?.user?.userId?._id === teamData.createdBy._id && (

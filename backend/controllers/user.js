@@ -15,6 +15,7 @@ import {
     invalidateProfileCaches,
 } from "../utils/profileCache.js";
 import { createSession, findUserByToken } from "../utils/sessionManager.js";
+import { emitToUser } from "../utils/socketServer.js";
 
 const convertUserDataToPDF = async (userData) => {
     const doc = new PDFDocument({ 
@@ -446,6 +447,22 @@ export const sendConnectionRequest = async(req,res) => {
         });
         
         await newRequest.save();
+        emitToUser(connectionUser._id, "connection:request_received", {
+            fromUser: {
+                _id: user._id,
+                name: user.name,
+                username: user.username,
+                profilePicture: user.profilePicture,
+            },
+            createdAt: new Date().toISOString(),
+        });
+        emitToUser(connectionUser._id, "notification:new", {
+            id: `conn-req-${newRequest._id}`,
+            type: "info",
+            title: "New Connection Request",
+            message: `${user.name} sent you a connection request`,
+            href: "/myConnections",
+        });
         res.status(200).json({message: "Connection request sent successfully"});
         
     }catch(error) {
@@ -510,6 +527,22 @@ export const acceptConnectionRequest = async(req,res) => {
                 await userConnection.save()
             }
             await connection.save();
+            emitToUser(requestId, "connection:request_accepted", {
+                byUser: {
+                    _id: user._id,
+                    name: user.name,
+                    username: user.username,
+                    profilePicture: user.profilePicture,
+                },
+                acceptedAt: new Date().toISOString(),
+            });
+            emitToUser(requestId, "notification:new", {
+                id: `conn-acc-${connection._id}`,
+                type: "success",
+                title: "Connection Accepted",
+                message: `${user.name} accepted your connection request`,
+                href: "/myConnections",
+            });
             return res.status(200).json({message : "Connection request accepetd"})
         }else {
             await ConnectionRequest.deleteOne({userId :requestId, connectionId: user._id})

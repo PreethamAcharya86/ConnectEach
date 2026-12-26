@@ -103,23 +103,35 @@ export default function viewProfilePage({ userProfile }) {
     }
 
     useEffect(() => {
-        let post = postReducer.posts.filter((post) => {
-            return post.userId.username === router.query.username;
-        })
+        if (!Array.isArray(postReducer?.posts)) return;
+        const post = postReducer.posts.filter((post) => {
+            return post?.userId?.username === router.query.username;
+        });
         setUserPost(post);
-    }, [postReducer.posts]);
+    }, [postReducer?.posts, router.query.username]);
 
     useEffect(() => {
-        if(authState?.connections.some(user => user.connectionId._id === userProfile.userId._id) || authState?.connections.some(user => user.userId._id === userProfile.userId._id) ){
+        const targetId = userProfile?.userId?._id;
+        if (!targetId || !Array.isArray(authState?.connections)) return;
+
+        const matchedConn = authState.connections.find((conn) => {
+            const cid = conn?.connectionId?._id || conn?.connectionId;
+            const uid = conn?.userId?._id || conn?.userId;
+            return (
+                (cid && String(cid) === String(targetId)) ||
+                (uid && String(uid) === String(targetId))
+            );
+        });
+
+        if (matchedConn) {
             setIsConnected(true);
+            if (matchedConn.status_accepted === true) {
+                setIsConnectionNull(false);
+            } else if (matchedConn.status_accepted === false) {
+                setIsConnectionNull(true);
+            }
         }
-        if(authState?.connections.find(user => user.connectionId._id === userProfile.userId._id)?.status_accepted === true || authState?.connections.find(user => user.userId._id === userProfile.userId._id)?.status_accepted === true) {
-            setIsConnectionNull(false);
-        }
-        if(authState?.connections.find(user => user.connectionId._id === userProfile.userId._id)?.status_accepted === false) {
-            setIsConnectionNull(true)
-        }
-    }, [authState.connections])
+    }, [authState?.connections, userProfile?.userId?._id]);
 
     useEffect(() => {
         if (!router.isReady) return;
@@ -145,6 +157,25 @@ export default function viewProfilePage({ userProfile }) {
         dispatch(getAllUsers())
     }, [])
 
+    if (!userProfile?.userId) {
+        return (
+            <UserLayout>
+                <DashBoardLayout>
+                    <div className='flex flex-col items-center justify-center py-20 bg-white rounded-3xl border border-slate-200/80 shadow-xs max-w-5xl mx-auto gap-3'>
+                        <p className='text-lg font-bold text-slate-800'>Profile not found</p>
+                        <button
+                            type='button'
+                            onClick={() => router.push("/discover")}
+                            className='px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold cursor-pointer'
+                        >
+                            Back to Discover
+                        </button>
+                    </div>
+                </DashBoardLayout>
+            </UserLayout>
+        );
+    }
+
     return (
         <UserLayout>
             <DashBoardLayout>
@@ -152,7 +183,7 @@ export default function viewProfilePage({ userProfile }) {
                     {/* Header Banner & Profile Card */}
                     <div className='relative w-full rounded-2xl overflow-hidden border border-slate-200/80 shadow-xs bg-slate-100'>
                         <img 
-                            src={`${BASE_URL}/${userProfile.userId.backgroundImage}`}  
+                            src={`${BASE_URL}/${userProfile?.userId?.backgroundImage || "default_background.jpg"}`}  
                             alt="Cover backdrop" 
                             className='w-full h-44 sm:h-52 md:h-60 object-cover' 
                         />
@@ -162,16 +193,16 @@ export default function viewProfilePage({ userProfile }) {
                     <div className='relative flex flex-col md:flex-row md:items-end justify-between px-2 sm:px-4 -mt-16 sm:-mt-20 gap-4 min-w-0'>
                         <div className='flex flex-col sm:flex-row items-center sm:items-end gap-4 min-w-0'>
                             <img 
-                                src={`${BASE_URL}/${userProfile.userId.profilePicture}`} 
-                                alt={userProfile.userId.name || "User profile"} 
+                                src={`${BASE_URL}/${userProfile?.userId?.profilePicture || "default_profile.jpg"}`} 
+                                alt={userProfile?.userId?.name || "User profile"} 
                                 className='h-28 w-28 sm:h-32 sm:w-32 rounded-full object-cover ring-4 ring-white shadow-xl bg-white'
                             />
                             <div className='flex flex-col text-center sm:text-left'>
                                 <h1 className='text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight'>
-                                    {userProfile.userId.name}
+                                    {userProfile?.userId?.name}
                                 </h1>
                                 <p className='text-slate-500 font-medium text-sm sm:text-base'>
-                                    @{userProfile.userId.username}
+                                    @{userProfile?.userId?.username}
                                 </p>
                                 {userProfile?.currentPost && (
                                     <p className='text-blue-700 font-semibold text-sm sm:text-base mt-0.5'>
@@ -805,11 +836,15 @@ export default function viewProfilePage({ userProfile }) {
 }
 
 export async function getServerSideProps(context) {
-    const request = await clientServer.get("/getUserProfile", {
-        params :{
-            username: context.query.username
-        }
-    })
-    const response = await request.data
-    return { props: { userProfile: response.userProfile }};
+    try {
+        const request = await clientServer.get("/getUserProfile", {
+            params: {
+                username: context.query.username
+            }
+        });
+        const response = await request.data;
+        return { props: { userProfile: response?.userProfile || null } };
+    } catch {
+        return { props: { userProfile: null } };
+    }
 }

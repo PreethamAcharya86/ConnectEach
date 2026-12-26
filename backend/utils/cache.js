@@ -82,8 +82,11 @@ export async function invalidateCacheByPattern(pattern) {
     const batch = [];
     let deleted = 0;
 
-    for await (const key of client.scanIterator({ MATCH: pattern, COUNT: 100 })) {
-      batch.push(key);
+    for await (const entry of client.scanIterator({ MATCH: pattern, COUNT: 100 })) {
+      const keys = Array.isArray(entry) ? entry : [entry];
+      for (const key of keys) {
+        if (key) batch.push(key);
+      }
       if (batch.length >= 100) {
         deleted += await client.del(batch.splice(0, batch.length));
       }

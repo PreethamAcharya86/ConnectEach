@@ -47,3 +47,33 @@ Upgraded ConnectEach from single-token MongoDB sessions (where each new login ov
 - **Added:** `backend/utils/sessionManager.js`, `backend/controllers/authSession.js`, `backend/routes/auth_routes.js`, `UPDATE_LOG.md`
 - **Updated (Backend):** `backend/controllers/user.js`, `backend/controllers/posts.js`, `backend/controllers/team.js`, `backend/server.js`
 - **Updated (Frontend):** `frontend/src/config/index.jsx`, `frontend/src/config/redux/action/authAction/index.js`, `frontend/src/component/Navbar/index.jsx`, `frontend/src/pages/profile/index.jsx`
+
+
+---
+
+## Real-Time Presence, Team Chat & Live Notifications (Redis + Socket.IO)
+
+### 1. Real-Time User Presence (Redis + Socket.IO)
+- **Backend:** `backend/utils/presenceManager.js` & `backend/utils/socketServer.js`.
+- **How it works:**
+  - Socket.IO authenticates every WebSocket connection via `findUserByToken(token)` and joins the user to a personal room (`user:<userId>`).
+  - Redis tracks active socket IDs per user (`presence:sockets:<userId>`), the global online set (`presence:online`), and `lastSeen` timestamps (`presence:last_seen:<userId>` with 30-day TTL).
+  - Supports multiple tabs/devices per user: a user only transitions to offline when their **last** socket disconnects, broadcasting `presence:update` (`{ userId, online, lastSeen }`) in real time.
+- **Frontend:** `frontend/src/context/SocketContext.jsx` maintains `presenceMap` and `queryPresence(userIds)`. Online/offline status dots and `Last seen` timestamps are rendered in Team Details (`frontend/src/pages/team/[teamId].jsx`) and My Connections (`frontend/src/pages/myConnections/index.jsx`).
+
+### 2. Real-Time Team Chat, Typing Indicators & Team Activity
+- **Backend:** `backend/controllers/team.js` & `backend/utils/socketServer.js`.
+- **How it works:**
+  - Team members join `team:<teamId>` rooms via `team:join` and leave via `team:leave`.
+  - `postChat` emits `team:new_message` (populated message) and `team:activity` so chat updates live without refreshing the page.
+  - `deleteChat`, `addTeamMembers`, `removeTeamMember`, and `deleteTeam` emit `team:message_deleted`, `team:members_updated`, `team:activity`, and `team:deleted`.
+  - `team:typing` relays typing status (`isTyping: true/false`) to other members in the team room.
+- **Frontend:** `frontend/src/config/redux/reducer/teamReducer/index.js` (`appendTeamMessage`, `removeTeamMessage`) and `frontend/src/pages/team/[teamId].jsx` render live messages, typing indicators (`"<Name> is typing..."` with 2s debounce), and team activity pills.
+
+### 3. Live Connection Request Notifications & Unified Global Banner
+- **Backend:** `backend/controllers/user.js` (`sendConnectionRequest`, `acceptConnectionRequest`).
+- **How it works:**
+  - Sending or accepting a connection request emits `connection:request_received` / `connection:request_accepted` and `notification:new` directly to the recipient's `user:<userId>` room.
+- **Frontend:**
+  - `frontend/src/context/SocketContext.jsx` listens for `connection:request_received`, `connection:request_accepted`, and `notification:new`, automatically refreshing connection state in Redux and pushing live toast notifications.
+  - `frontend/src/layout/DashBoardLayout/index.jsx` optimizes the previous 3 overlapping `fixed top-5` message divs into a **unified, stacked Toast & Notification shower** supporting errors, successes, and clickable real-time notifications.

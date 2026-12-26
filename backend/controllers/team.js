@@ -1,6 +1,7 @@
 import Team from "../models/groupModel.js";
 import User from "../models/userModel.js";
 import { findUserByToken } from "../utils/sessionManager.js";
+import { emitToTeam, emitToUser } from "../utils/socketServer.js";
 
 export const createTeam = async(req,res) => {
     const { token, teamName } = req.body;
@@ -41,6 +42,29 @@ export const postChat = async(req,res) => {
             chatBy : user._id
         })
         await team.save()
+        const savedChat = team.chat[team.chat.length - 1];
+        const populatedChat = {
+            _id: savedChat._id,
+            body: savedChat.body,
+            createdAt: savedChat.createdAt,
+            chatBy: {
+                _id: user._id,
+                name: user.name,
+                username: user.username,
+                profilePicture: user.profilePicture,
+            },
+        };
+        emitToTeam(teamId, "team:new_message", {
+            teamId: String(teamId),
+            message: populatedChat,
+        });
+        emitToTeam(teamId, "team:activity", {
+            teamId: String(teamId),
+            type: "message",
+            actorName: user.name,
+            summary: `${user.name} sent a message`,
+            timestamp: new Date().toISOString(),
+        });
         return res.status(200).json({ msg: "Chat added successfully"});
     }catch(error) {
         res.status(500).json({ message: error });
@@ -58,6 +82,17 @@ export const deleteChat = async(req,res) => {
             return res.status(404).json({ ErrMsg: "Team not found!"});
         }
         await Team.findByIdAndUpdate(teamId, { $pull :{ chat :{ _id : chatId }}});
+        emitToTeam(teamId, "team:message_deleted", {
+            teamId: String(teamId),
+            chatId: String(chatId),
+        });
+        emitToTeam(teamId, "team:activity", {
+            teamId: String(teamId),
+            type: "message_deleted",
+            actorName: user.name,
+            summary: `${user.name} deleted a message`,
+            timestamp: new Date().toISOString(),
+        });
         return res.status(200).json({ message: "Chat deleted successfully"});
     }catch(error) {
         return res.status(500).json({ msg: error });
@@ -97,6 +132,7 @@ export const deleteTeam = async(req,res) => {
             return res.status(500).json({ ErrMsg: "You are not the creator of these group" });
         }
         await Team.deleteOne({ _id: teamId});
+        emitToTeam(teamId, "team:deleted", { teamId: String(teamId) });
         return res.status(200).json({ message: "Team deleted successfully"});
     }catch(error) {
         return res.status(500).json({ ErrMsg: error });
@@ -159,6 +195,23 @@ export const addTeamMembers = async(req,res) => {
             },
             { new: true }
         );
+        emitToTeam(teamId, "team:members_updated", { teamId: String(teamId) });
+        emitToTeam(teamId, "team:activity", {
+            teamId: String(teamId),
+            type: "members_added",
+            actorName: user.name,
+            summary: `${user.name} added ${members.length} member(s) to ${team.teamName}`,
+            timestamp: new Date().toISOString(),
+        });
+        members.forEach((memberId) => {
+            emitToUser(memberId, "notification:new", {
+                id: `team-add-${teamId}-${Date.now()}`,
+                type: "info",
+                title: "Added to Team",
+                message: `${user.name} added you to ${team.teamName}`,
+                href: `/team/${teamId}`,
+            });
+        });
         return res.status(200).json({ message: "Members added successfully!" });
     }catch(error) {
         return res.status(500).json({message: error.message});
@@ -189,6 +242,17 @@ export const removeTeamMember = async(req,res) => {
             (id) => id.toString() !== memberId.toString()
         );
         await team.save();
+        emitToTeam(teamId, "team:members_updated", {
+            teamId: String(teamId),
+            removedMemberId: String(memberId),
+        });
+        emitToTeam(teamId, "team:activity", {
+            teamId: String(teamId),
+            type: "member_removed",
+            actorName: user.name,
+            summary: `${user.name} updated team members`,
+            timestamp: new Date().toISOString(),
+        });
         return res.status(200).json({ message: "Member removed successfully"});
     }catch(error) {
         return res.status(500).json({ message: error });

@@ -33,8 +33,20 @@ if (!isServer) {
         url.includes("/register") ||
         url.includes("/auth/refresh");
 
+      const errBody = error?.response?.data;
+      const errText = String(errBody?.ErrMsg || errBody?.message || errBody?.msg || "");
+      const isTokenExpired404 =
+        status === 404 &&
+        /user not found/i.test(errText) &&
+        Boolean(
+          originalRequest?.params?.token ||
+          originalRequest?.headers?.Authorization ||
+          (typeof originalRequest?.data === "string" && originalRequest.data.includes("token")) ||
+          (typeof FormData !== "undefined" && originalRequest?.data instanceof FormData && originalRequest.data.has("token"))
+        );
+
       if (
-        status === 401 &&
+        (status === 401 || isTokenExpired404) &&
         originalRequest &&
         !originalRequest._retry &&
         !isAuthEndpoint
@@ -72,7 +84,9 @@ if (!isServer) {
             if (originalRequest.params && originalRequest.params.token) {
               originalRequest.params.token = newAccessToken;
             }
-            if (originalRequest.data && typeof originalRequest.data === "string") {
+            if (typeof FormData !== "undefined" && originalRequest.data instanceof FormData && originalRequest.data.has("token")) {
+              originalRequest.data.set("token", newAccessToken);
+            } else if (originalRequest.data && typeof originalRequest.data === "string") {
               try {
                 const parsed = JSON.parse(originalRequest.data);
                 if (parsed && parsed.token) {

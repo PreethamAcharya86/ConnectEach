@@ -1,3 +1,4 @@
+import http from "http";
 import express from "express";
 import cors from "cors";
 import mongoose from "mongoose";
@@ -9,6 +10,7 @@ import aiRoutes from "./routes/ai_routes.js";
 import authRoutes from "./routes/auth_routes.js";
 import { connectRedis, disconnectRedis, pingRedis } from "./utils/redisClient.js";
 import { generalApiLimiter } from "./middleware/rateLimiter.js";
+import { closeSocketServer, initSocketServer } from "./utils/socketServer.js";
 
 dotenv.config();
 
@@ -74,7 +76,10 @@ const connectData = async () => {
   }
 };
 
-const server = app.listen(port, () => {
+const httpServer = http.createServer(app);
+initSocketServer(httpServer, process.env.CORS_ORIGIN);
+
+const server = httpServer.listen(port, () => {
   console.log(`Server is running on port ${port}`);
   connectData();
   connectRedis();
@@ -97,6 +102,7 @@ async function gracefulShutdown(signal) {
 
   server.close(async () => {
     try {
+      await closeSocketServer();
       await disconnectRedis();
       if (mongoose.connection.readyState !== 0) {
         await mongoose.connection.close();

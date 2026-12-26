@@ -5,12 +5,23 @@ import React, { useEffect, useState } from 'react'
 import { useDispatch, useSelector } from 'react-redux'
 import styles from './style.module.css'
 import clientServer, { BASE_URL } from '@/config';
+import { useSocket } from '@/context/SocketContext';
 import { useRouter } from 'next/router';
 
 export default function MyConnections() {
     const dispatch = useDispatch();
     const router = useRouter();
     const authState = useSelector((state) => state.auth);
+    const { connected, presenceMap, queryPresence } = useSocket();
+
+    const formatLastSeen = (iso) => {
+        if (!iso) return "Offline";
+        const diffSec = Math.floor((Date.now() - new Date(iso).getTime()) / 1000);
+        if (diffSec < 60) return "Last seen just now";
+        if (diffSec < 3600) return `Last seen ${Math.floor(diffSec / 60)}m ago`;
+        if (diffSec < 86400) return `Last seen ${Math.floor(diffSec / 3600)}h ago`;
+        return `Last seen ${new Date(iso).toLocaleDateString()}`;
+    };
 
     const [activeTab, setActiveTab] = useState("pending"); // "pending" | "accepted"
     const [briefData, setBriefData] = useState({});
@@ -76,6 +87,16 @@ export default function MyConnections() {
 
     const pendingConnections = authState?.myConnections?.filter((c) => c.status_accepted == null) || [];
     const acceptedConnections = authState?.myConnections?.filter((c) => c.status_accepted === true) || [];
+
+    useEffect(() => {
+        if (!connected) return;
+        const userIds = (authState?.myConnections || [])
+            .map((c) => c?.userId?._id)
+            .filter(Boolean);
+        if (userIds.length > 0) {
+            queryPresence(userIds);
+        }
+    }, [connected, authState?.myConnections, queryPresence]);
 
     return (
         <UserLayout>
@@ -146,17 +167,23 @@ export default function MyConnections() {
                                             onClick={() => router.push(`/viewProfilePage/${connection.userId.username}`)}
                                         >
                                             <div className='flex items-center gap-3.5'>
-                                                <img 
-                                                    src={`${BASE_URL}/${connection.userId.profilePicture}`} 
-                                                    alt={connection.userId.name} 
-                                                    className='h-14 w-14 rounded-full object-cover ring-2 ring-slate-100 flex-shrink-0' 
-                                                />
+                                                <div className='relative flex-shrink-0'>
+                                                    <img 
+                                                        src={`${BASE_URL}/${connection.userId.profilePicture}`} 
+                                                        alt={connection.userId.name} 
+                                                        className='h-14 w-14 rounded-full object-cover ring-2 ring-slate-100' 
+                                                    />
+                                                    <span
+                                                        className={`absolute bottom-0 right-0 h-3.5 w-3.5 rounded-full ring-2 ring-white ${presenceMap[String(connection.userId._id)]?.online ? "bg-green-500" : "bg-slate-300"}`}
+                                                        title={presenceMap[String(connection.userId._id)]?.online ? "Online" : formatLastSeen(presenceMap[String(connection.userId._id)]?.lastSeen)}
+                                                    />
+                                                </div>
                                                 <div className='overflow-hidden'>
                                                     <h3 className='font-bold text-slate-900 text-sm sm:text-base hover:text-blue-600 transition truncate'>
                                                         {connection.userId.name}
                                                     </h3>
                                                     <p className='text-xs text-slate-400 truncate'>
-                                                        @{connection.userId.username}
+                                                        @{connection.userId.username} · {presenceMap[String(connection.userId._id)]?.online ? "Online" : formatLastSeen(presenceMap[String(connection.userId._id)]?.lastSeen)}
                                                     </p>
                                                     <p className='text-xs text-slate-500 mt-0.5 truncate'>
                                                         {connection.userId.email}
@@ -289,17 +316,23 @@ export default function MyConnections() {
                                             onClick={() => router.push(`/viewProfilePage/${connection.userId.username}`)}
                                         >
                                             <div className='flex items-center gap-3 overflow-hidden'>
-                                                <img 
-                                                    src={`${BASE_URL}/${connection.userId.profilePicture}`} 
-                                                    alt={connection.userId.name} 
-                                                    className='h-12 w-12 rounded-full object-cover ring-2 ring-slate-100 flex-shrink-0' 
-                                                />
+                                                <div className='relative flex-shrink-0'>
+                                                    <img 
+                                                        src={`${BASE_URL}/${connection.userId.profilePicture}`} 
+                                                        alt={connection.userId.name} 
+                                                        className='h-12 w-12 rounded-full object-cover ring-2 ring-slate-100' 
+                                                    />
+                                                    <span
+                                                        className={`absolute bottom-0 right-0 h-3 w-3 rounded-full ring-2 ring-white ${presenceMap[String(connection.userId._id)]?.online ? "bg-green-500" : "bg-slate-300"}`}
+                                                        title={presenceMap[String(connection.userId._id)]?.online ? "Online" : formatLastSeen(presenceMap[String(connection.userId._id)]?.lastSeen)}
+                                                    />
+                                                </div>
                                                 <div className='overflow-hidden'>
                                                     <h3 className='font-bold text-slate-900 text-sm truncate'>
                                                         {connection.userId.name}
                                                     </h3>
                                                     <p className='text-xs text-slate-400 truncate'>
-                                                        @{connection.userId.username}
+                                                        @{connection.userId.username} · {presenceMap[String(connection.userId._id)]?.online ? "Online" : formatLastSeen(presenceMap[String(connection.userId._id)]?.lastSeen)}
                                                     </p>
                                                 </div>
                                             </div>

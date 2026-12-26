@@ -23,6 +23,18 @@ const teamSlice = createSlice({
     emptyIsError: (state) => {
       state.isError = false;
     },
+    appendTeamMessage: (state, action) => {
+      const msg = action.payload;
+      if (!msg?._id) return;
+      const exists = state.team_chat.some((c) => String(c._id) === String(msg._id));
+      if (!exists) {
+        state.team_chat.push(msg);
+      }
+    },
+    removeTeamMessage: (state, action) => {
+      const chatId = action.payload;
+      state.team_chat = state.team_chat.filter((c) => String(c._id) !== String(chatId));
+    },
   },
   extraReducers: (builder) => {
     builder
@@ -143,5 +155,5 @@ const teamSlice = createSlice({
   },
 });
 
-export const { teamEmptyMessage, emptyIsError, teamReset } = teamSlice.actions;
+export const { teamEmptyMessage, emptyIsError, teamReset, appendTeamMessage, removeTeamMessage } = teamSlice.actions;
 export default teamSlice.reducer;

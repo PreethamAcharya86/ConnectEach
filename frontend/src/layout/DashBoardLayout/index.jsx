@@ -7,7 +7,8 @@ import { getConnectionRequest, getMyConnections } from '@/config/redux/action/au
 import { BASE_URL } from '@/config';
 import { postEmptyMessage } from '@/config/redux/reducer/postReducer';
 import { teamEmptyMessage } from '@/config/redux/reducer/teamReducer';
-import { CircleLoader, DotLoader, HashLoader, MoonLoader, PuffLoader } from 'react-spinners';
+import { useSocket } from '@/context/SocketContext';
+import { PuffLoader } from 'react-spinners';
 
 export default function DashBoardLayout({ children }) {
     const router = useRouter();
@@ -15,29 +16,36 @@ export default function DashBoardLayout({ children }) {
     const authState = useSelector((state) => state.auth);
     const postState = useSelector((state) => state.posts);
     const teamState = useSelector((state) => state.team);
+    const { notifications, dismissNotification } = useSocket();
     const [active, setActive] = useState(""); 
 
     useEffect(() => {
-        if(authState?.message) {
-            setTimeout(() => {
-                dispatch(authEmptyMessage())
-            }, 3000)
-        }
-    }, [authState.message])
+        if (!authState?.message) return;
+        const timer = setTimeout(() => {
+            dispatch(authEmptyMessage());
+        }, 3500);
+        return () => clearTimeout(timer);
+    }, [authState.message, dispatch]);
     useEffect(() => {
-        if(postState?.message) {
-            setTimeout(() => {
-                dispatch(postEmptyMessage())
-            }, 3000)
-        }
-    }, [postState.message])
+        if (!postState?.message) return;
+        const timer = setTimeout(() => {
+            dispatch(postEmptyMessage());
+        }, 3500);
+        return () => clearTimeout(timer);
+    }, [postState.message, dispatch]);
     useEffect(() => {
-        if(teamState?.message) {
-            setTimeout(() => {
-                dispatch(teamEmptyMessage())
-            }, 3000)
-        }
-    }, [teamState.message])
+        if (!teamState?.message) return;
+        const timer = setTimeout(() => {
+            dispatch(teamEmptyMessage());
+        }, 3500);
+        return () => clearTimeout(timer);
+    }, [teamState.message, dispatch]);
+
+    const reduxToasts = [
+        authState?.message ? { id: "redux-auth", payload: authState.message, clear: () => dispatch(authEmptyMessage()) } : null,
+        postState?.message ? { id: "redux-post", payload: postState.message, clear: () => dispatch(postEmptyMessage()) } : null,
+        teamState?.message ? { id: "redux-team", payload: teamState.message, clear: () => dispatch(teamEmptyMessage()) } : null,
+    ].filter(Boolean);
     useEffect(() => {
         if(!authState.isTokenThere && !authState.logedIn && authState.isError) {
             router.push("/login")
@@ -88,79 +96,65 @@ export default function DashBoardLayout({ children }) {
                         </div>
                 </div> 
                 <div className="feedContainer justify-center w-full md:px-8 px-1 items-center">
-                    {
-                        authState?.message &&
-                        <div className='fixed top-5 left-0 right-0 md:left-1/2 transform md:-translate-x-1/2 bg-white border shadow-lg rounded-lg px-4 py-2 z-100 justify-between flex'>
-                            {
-                                authState?.message?.ErrMsg &&
-                                    <p className='text-lg text-red-500 font-semibold w-full text-center'>
-                                        {authState.message.ErrMsg}
-                                    </p>
-                            }
-                            {
-                                authState?.message?.message &&
-                                <p className='text-lg font-semibold w-full text-center'>
-                                    {authState.message.message}
-                                </p>
-                            }
-                            <p className='flex h-8 p-1 bg-red-100 rounded-lg justify-center items-center hover:text-red-400' onClick={() => {
-                                dispatch(authEmptyMessage())
-                            }}>
-                                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="size-6">
-                                    <path strokeLinecap="round" strokeLinejoin="round" d="m9.75 9.75 4.5 4.5m0-4.5-4.5 4.5M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" />
-                                </svg>
-                            </p>
+                    {/* Unified Global Toast & Real-Time Notification Shower */}
+                    {(reduxToasts.length > 0 || notifications.length > 0) && (
+                        <div className='fixed top-5 right-4 left-4 sm:left-auto sm:w-96 z-[150] flex flex-col gap-2 pointer-events-none'>
+                            {reduxToasts.map((toast) => {
+                                const isErr = Boolean(toast.payload?.ErrMsg);
+                                const text = toast.payload?.ErrMsg || toast.payload?.message || (typeof toast.payload === "string" ? toast.payload : "");
+                                if (!text) return null;
+                                return (
+                                    <div
+                                        key={toast.id}
+                                        className={`pointer-events-auto flex items-center justify-between gap-3 bg-white border-l-4 ${isErr ? "border-l-red-500 border-red-200" : "border-l-green-500 border-green-200"} border shadow-lg rounded-xl px-4 py-3`}
+                                    >
+                                        <p className={`text-sm font-semibold ${isErr ? "text-red-600" : "text-green-700"}`}>
+                                            {text}
+                                        </p>
+                                        <button
+                                            type="button"
+                                            className='p-1 rounded-lg bg-slate-100 hover:bg-red-100 text-slate-500 hover:text-red-500 transition cursor-pointer shrink-0'
+                                            onClick={toast.clear}
+                                        >
+                                            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.75} stroke="currentColor" className="size-4">
+                                                <path strokeLinecap="round" strokeLinejoin="round" d="M6 18 18 6M6 6l12 12" />
+                                            </svg>
+                                        </button>
+                                    </div>
+                                );
+                            })}
+
+                            {notifications.map((n) => (
+                                <div
+                                    key={n.id}
+                                    onClick={() => {
+                                        if (n.href) {
+                                            dismissNotification(n.id);
+                                            router.push(n.href);
+                                        }
+                                    }}
+                                    className={`pointer-events-auto flex items-start justify-between gap-3 bg-white border-l-4 ${n.type === "success" ? "border-l-green-500" : "border-l-blue-500"} border border-slate-200 shadow-lg rounded-xl px-4 py-3 ${n.href ? "cursor-pointer hover:bg-slate-50" : ""} transition`}
+                                >
+                                    <div className='flex flex-col gap-0.5'>
+                                        <span className='text-xs font-bold text-slate-800'>{n.title}</span>
+                                        <span className='text-xs text-slate-600'>{n.message}</span>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        className='p-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-500 transition cursor-pointer shrink-0'
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            dismissNotification(n.id);
+                                        }}
+                                    >
+                                        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.75} stroke="currentColor" className="size-4">
+                                            <path strokeLinecap="round" strokeLinejoin="round" d="M6 18 18 6M6 6l12 12" />
+                                        </svg>
+                                    </button>
+                                </div>
+                            ))}
                         </div>
-                    }
-                    {
-                        postState?.message &&
-                        <div className='fixed top-5 left-0 right-0 md:left-1/2 transform md:-translate-x-1/2 bg-white border shadow-lg rounded-lg px-4 py-2 z-100 justify-between flex'>
-                        {
-                            postState?.message?.ErrMsg &&
-                            <p className='text-lg text-red-500 font-semibold w-full text-center'>
-                                {postState.message.ErrMsg}
-                            </p>
-                        }
-                        {
-                            postState?.message?.message &&
-                            <p className='text-lg font-semibold w-full text-center'>
-                                {postState.message.message}
-                            </p>
-                        }
-                                
-                            <p className='flex h-8 p-1 bg-red-100 rounded-lg justify-center items-center hover:text-red-400' onClick={() => {
-                                dispatch(postEmptyMessage())
-                            }}>
-                                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="size-6">
-                                    <path strokeLinecap="round" strokeLinejoin="round" d="m9.75 9.75 4.5 4.5m0-4.5-4.5 4.5M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" />
-                                </svg>
-                            </p>
-                        </div>
-                    }  
-                    {
-                        teamState?.message &&
-                        <div className='fixed top-5 left-0 right-0 md:left-1/2 transform md:-translate-x-1/2 bg-white border shadow-lg rounded-lg px-4 py-2 z-100 justify-between flex'>
-                            {
-                                teamState?.message?.ErrMsg &&
-                                    <p className='text-lg text-red-500 font-semibold w-full text-center'>
-                                        {teamState.message.ErrMsg}
-                                    </p>
-                            }
-                            {
-                                teamState?.message?.message &&
-                                <p className='text-lg font-semibold w-full text-center'>
-                                    {teamState.message.message}
-                                </p>
-                            }
-                            <p className='flex h-8 p-1 bg-red-100 rounded-lg justify-center items-center hover:text-red-400' onClick={() => {
-                                dispatch(teamEmptyMessage())
-                            }}>
-                                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="size-6">
-                                    <path strokeLinecap="round" strokeLinejoin="round" d="m9.75 9.75 4.5 4.5m0-4.5-4.5 4.5M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" />
-                                </svg>
-                            </p>
-                        </div>
-                    } 
+                    )} 
                     {
                         authState.isLoading &&
                         <div className='fixed inset-0 w-screen h-screen flex justify-center items-center z-200'>
