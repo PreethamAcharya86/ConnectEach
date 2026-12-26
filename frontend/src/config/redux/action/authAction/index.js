@@ -67,8 +67,11 @@ export const getAboutUser = createAsyncThunk(
             })
             return thunkAPI.fulfillWithValue(response.data);
         }catch(error) {
-            thunkAPI.dispatch(setTokenIsNotThere())
-            return thunkAPI.rejectWithValue(error.response.data)
+            const status = error?.response?.status;
+            if (status !== 429 && (!status || status < 500)) {
+                thunkAPI.dispatch(setTokenIsNotThere());
+            }
+            return thunkAPI.rejectWithValue(error.response?.data || { ErrMsg: error.message || "Request failed" })
         }
     }
 )

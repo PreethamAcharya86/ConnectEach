@@ -85,8 +85,8 @@ export default function MyConnections() {
         }
     }, [])
 
-    const pendingConnections = authState?.myConnections?.filter((c) => c.status_accepted == null) || [];
-    const acceptedConnections = authState?.myConnections?.filter((c) => c.status_accepted === true) || [];
+    const pendingConnections = authState?.myConnections?.filter((c) => c?.userId?._id && c.status_accepted == null) || [];
+    const acceptedConnections = authState?.myConnections?.filter((c) => c?.userId?._id && c.status_accepted === true) || [];
 
     useEffect(() => {
         if (!connected) return;

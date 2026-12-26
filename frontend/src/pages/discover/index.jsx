@@ -15,19 +15,21 @@ export default function Discover() {
     const [searchData, setSearchData] = useState("")
   
     const isConnected = (userId) => {
-        return authState?.myConnections?.some(
+        if (!userId || !Array.isArray(authState?.myConnections)) return false;
+        return authState.myConnections.some(
             (conn) =>
-            conn.status_accepted === true &&
-            conn.userId?._id === userId
+            conn?.status_accepted === true &&
+            (conn?.userId?._id || conn?.userId) === userId
         );
     }
 
     const requestSent = (userId) => {
-        return authState?.connections?.some(
+        if (!userId || !Array.isArray(authState?.connections)) return false;
+        return authState.connections.some(
             (conn) =>
-            conn.userId === authState?.user?.userId?._id &&
-            conn.connectionId._id === userId &&
-            conn.status_accepted === null
+            (conn?.userId?._id || conn?.userId) === authState?.user?.userId?._id &&
+            (conn?.connectionId?._id || conn?.connectionId) === userId &&
+            conn?.status_accepted === null
         );
     }
 
@@ -57,6 +59,7 @@ export default function Discover() {
     }, [authState.user])
 
     const renderUserCard = (user) => {
+        if (!user?.userId?._id) return null;
         const isSelf = authState?.user?.userId?._id === user.userId._id;
         const connected = isConnected(user.userId._id);
         const pending = requestSent(user.userId._id);

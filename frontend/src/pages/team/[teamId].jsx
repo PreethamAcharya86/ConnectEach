@@ -625,18 +625,20 @@ export default function index({ teamData }) {
                                 
                                 <div className={`${styles.modern_scrollbar} space-y-2 overflow-y-auto max-h-[50vh] pr-1`}>
                                     {
-                                        authState?.myConnections?.filter((user) =>
+                                        (authState?.myConnections || []).filter((user) =>
+                                            user?.userId?._id &&
                                             !teamState.teamMembers?.members?.some((member) => 
-                                                member._id === user.userId._id
+                                                member?._id === user.userId._id
                                         )).length === 0 ? (
                                             <div className='flex flex-col items-center justify-center py-8 text-center bg-slate-50 border border-slate-200/60 rounded-xl'>
                                                 <p className='text-sm font-semibold text-slate-500'>No Available Connections</p>
                                                 <p className='text-xs text-slate-400 mt-1'>All your connections are already in this team.</p>
                                             </div>
                                         ) : (
-                                            authState?.myConnections?.filter((user) =>
+                                            (authState?.myConnections || []).filter((user) =>
+                                                user?.userId?._id &&
                                                 !teamState.teamMembers?.members?.some((member) => 
-                                                    member._id === user.userId._id
+                                                    member?._id === user.userId._id
                                                 )).map((user) => {
                                                 return (
                                                     <label
