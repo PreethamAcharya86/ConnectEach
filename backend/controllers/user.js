@@ -16,6 +16,7 @@ import {
 } from "../utils/profileCache.js";
 import { createSession, findUserByToken } from "../utils/sessionManager.js";
 import { emitToUser } from "../utils/socketServer.js";
+import { sendConnectionRequestEmail } from "../utils/emailService.js";
 
 const convertUserDataToPDF = async (userData) => {
     const doc = new PDFDocument({ 
@@ -463,6 +464,7 @@ export const sendConnectionRequest = async(req,res) => {
             message: `${user.name} sent you a connection request`,
             href: "/myConnections",
         });
+        sendConnectionRequestEmail({ recipient: connectionUser, sender: user }).catch(() => {});
         res.status(200).json({message: "Connection request sent successfully"});
         
     }catch(error) {

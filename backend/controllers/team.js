@@ -2,6 +2,7 @@ import Team from "../models/groupModel.js";
 import User from "../models/userModel.js";
 import { findUserByToken } from "../utils/sessionManager.js";
 import { emitToTeam, emitToUser } from "../utils/socketServer.js";
+import { sendDailyTeamMessageEmailIfFirst } from "../utils/emailService.js";
 
 export const createTeam = async(req,res) => {
     const { token, teamName } = req.body;
@@ -33,7 +34,9 @@ export const postChat = async(req,res) => {
         if(!user) {
             return res.status(404).json({ msg: "User not found!"});
         }
-        const team = await Team.findOne({ _id: teamId});
+        const team = await Team.findOne({ _id: teamId })
+            .populate("createdBy", "name email")
+            .populate("members", "name email");
         if(!team) {
             return res.status(404).json({ ErrMsg: "Team not found!"});
         }
@@ -65,6 +68,11 @@ export const postChat = async(req,res) => {
             summary: `${user.name} sent a message`,
             timestamp: new Date().toISOString(),
         });
+        sendDailyTeamMessageEmailIfFirst({
+            team,
+            sender: user,
+            messageBody: body,
+        }).catch(() => {});
         return res.status(200).json({ msg: "Chat added successfully"});
     }catch(error) {
         res.status(500).json({ message: error });
@@ -77,7 +85,9 @@ export const deleteChat = async(req,res) => {
         if(!user) {
             return res.status(404).json({ ErrMsg : "user not found!" })
         }
-        const team = await Team.findOne({ _id: teamId});
+        const team = await Team.findOne({ _id: teamId })
+            .populate("createdBy", "name email")
+            .populate("members", "name email");
         if(!team) {
             return res.status(404).json({ ErrMsg: "Team not found!"});
         }
@@ -124,7 +134,9 @@ export const deleteTeam = async(req,res) => {
         if(!user) {
             return res.status(404).json({ ErrMsg : "user not found!" })
         }
-        const team = await Team.findOne({ _id: teamId});
+        const team = await Team.findOne({ _id: teamId })
+            .populate("createdBy", "name email")
+            .populate("members", "name email");
         if(!team) {
             return res.status(404).json({ ErrMsg: "Team not found!"});
         }
@@ -227,7 +239,9 @@ export const removeTeamMember = async(req,res) => {
         if(!user) {
             return res.status(404).json({ ErrMsg : "user not found!" })
         }
-        const team = await Team.findOne({ _id: teamId});
+        const team = await Team.findOne({ _id: teamId })
+            .populate("createdBy", "name email")
+            .populate("members", "name email");
         if(!team) {
             return res.status(404).json({ ErrMsg: "Team not found!"});
         }

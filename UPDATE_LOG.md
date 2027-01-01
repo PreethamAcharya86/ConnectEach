@@ -77,3 +77,19 @@ Upgraded ConnectEach from single-token MongoDB sessions (where each new login ov
 - **Frontend:**
   - `frontend/src/context/SocketContext.jsx` listens for `connection:request_received`, `connection:request_accepted`, and `notification:new`, automatically refreshing connection state in Redux and pushing live toast notifications.
   - `frontend/src/layout/DashBoardLayout/index.jsx` optimizes the previous 3 overlapping `fixed top-5` message divs into a **unified, stacked Toast & Notification shower** supporting errors, successes, and clickable real-time notifications.
+
+
+---
+
+## Transactional Email Notifications (Brevo + Redis) & Stability Fixes
+
+### 1. Brevo Email Service (`backend/utils/emailService.js`)
+- **Configuration:** Added `BREVO_API_KEY`, `BREVO_SENDER_EMAIL`, `BREVO_SENDER_NAME`, and `FRONTEND_URL` to `backend/.env` and documented them in `.env.example`.
+- **Connection Request Email (`sendConnectionRequestEmail`):** Triggered non-blockingly from `POST /send-connection-request` (`backend/controllers/user.js`), sending a professional HTML/text email to the recipient with a direct link to `/myConnections`.
+- **First Daily Team Chat Email (`sendDailyTeamMessageEmailIfFirst`):** Triggered non-blockingly from `POST /post-chat` (`backend/controllers/team.js`). Uses an atomic Redis `SET email:team_daily:<teamId>:<YYYY-MM-DD> "1" NX EX <secondsUntilMidnight>` lock so only the first message of the day in a team emails the other team members and team creator.
+
+### 2. Stability & UX Fixes
+- **Seamless Token Refresh on 404 (`frontend/src/config/index.jsx`):** Extended the Axios interceptor to also trigger `/auth/refresh` on token-related `404` responses (including `FormData` retries).
+- **Rate Limit Redirect Fix (`frontend/src/config/redux/action/authAction/index.js`):** Prevented `getAboutUser` from dispatching `setTokenIsNotThere()` on `429` or `5xx` responses so hitting rate limits no longer redirects users to `/login`.
+- **Null-Safety Guards (`viewProfilePage/[username].jsx`, `discover/index.jsx`, `myConnections/index.jsx`, `team/[teamId].jsx`):** Guarded against null/unpopulated `userId` or `connectionId` references in connection lists, posts, and the Add Member modal.
+- **Redis Pattern Invalidation Fix (`backend/utils/cache.js`):** Handled `redis` v5 `scanIterator` array batches in `invalidateCacheByPattern`.
