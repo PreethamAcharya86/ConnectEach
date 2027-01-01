@@ -1,0 +1,10 @@
+[project]
+name = "connecteach-ai-services"
+version = "0.1.0"
+description = "FastAPI microservice for ConnectEach RAG pipeline, embeddings, retrieval, and LLM orchestration"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+

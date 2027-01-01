@@ -1,0 +1,35 @@
+{
+  "name": "knowledge_chunks_vector_index",
+  "type": "vectorSearch",
+  "collectionName": "knowledge_chunks",
+  "definition": {
+    "fields": [
+      {
+        "type": "vector",
+        "path": "embedding",
+        "numDimensions": "<FILL_AFTER_EMBEDDING_MODEL_SELECTION>",
+        "similarity": "cosine"
+      },
+      {
+        "type": "filter",
+        "path": "accessScope"
+      },
+      {
+        "type": "filter",
+        "path": "teamId"
+      },
+      {
+        "type": "filter",
+        "path": "ownerUserId"
+      },
+      {
+        "type": "filter",
+        "path": "isActive"
+      },
+      {
+        "type": "filter",
+        "path": "sourceType"
+      }
+    ]
+  }
+}

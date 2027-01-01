@@ -1,95 +1,127 @@
-# ConnectEach — Update Log: Advanced Authentication & Session Management
+# ConnectEach — End-to-End Tech Stack, Architecture & Update Log
 
-## Overview
-Upgraded ConnectEach from single-token MongoDB sessions (where each new login overwrote the previous device's token) to a Redis-backed, multi-device session architecture with short-lived access tokens, refresh token rotation, token reuse detection, individual session revocation, and global logout.
-
----
-
-## Features Added
-
-### 1. Refresh Token Rotation (`POST /auth/refresh`)
-- **Backend:** `backend/utils/sessionManager.js` (`createSession`, `rotateRefreshToken`), `backend/controllers/authSession.js` (`refreshSession`), `backend/routes/auth_routes.js`.
-- **How it works:**
-  - `POST /login` now issues a short-lived `accessToken` (`15m` default TTL, `ACCESS_TOKEN_TTL_SECONDS`) and a long-lived `refreshToken` (`7d` default TTL, `REFRESH_TOKEN_TTL_SECONDS`).
-  - Refresh tokens are stored in Redis only as **SHA-256 hashes** (`auth:refresh:<hash>`).
-  - Calling `POST /auth/refresh` with a valid `refreshToken` invalidates the previous `accessToken`, marks the old refresh token as `"used"`, and returns a brand-new `accessToken` + `refreshToken` pair.
-- **Frontend:** `frontend/src/config/index.jsx` adds an Axios response interceptor with a shared `refreshPromise` mutex so expired `401` requests automatically rotate the refresh token once and retry seamlessly.
-
-### 2. Token Reuse Detection
-- **Backend:** `rotateRefreshToken()` in `backend/utils/sessionManager.js`.
-- **How it works:**
-  - Rotated refresh tokens are retained briefly in Redis (`USED_REFRESH_RETENTION_SECONDS`, default `24h`) with `status: "used"`.
-  - If an already-used refresh token is presented again (indicating token theft/replay), the backend **immediately revokes the entire compromised session** (`accessToken`, `refreshToken`, and `sessionId`), logs a `[Security]` warning, and returns `401` with `code: "TOKEN_REUSE_DETECTED"`.
-
-### 3. Multiple Device Session Tracking (`GET /auth/sessions`)
-- **Backend:** `getUserSessions()` in `backend/utils/sessionManager.js`, `listSessions()` in `backend/controllers/authSession.js`.
-- **How it works:**
-  - Each login creates an independent `sessionId` stored in `auth:session:<sessionId>` and indexed in `auth:user_sessions:<userId>` (Redis Set), recording `deviceName` (parsed from `User-Agent`), `ip`, `createdAt`, and `lastActiveAt`.
-  - `findUserByToken(token)` in `backend/utils/sessionManager.js` replaces `User.findOne({ token })` across `user.js`, `posts.js`, and `team.js`, so all existing API endpoints work concurrently across multiple devices without overwriting each other.
-- **Frontend:** `frontend/src/pages/profile/index.jsx` displays an **Active Device Sessions** card listing all signed-in devices with a `Current Device` badge, IP address, and last active timestamp.
-
-### 4. Individual Session Revocation (`DELETE /auth/sessions/:sessionId` & `POST /auth/logout`)
-- **Backend:** `revokeSession()` in `backend/utils/sessionManager.js`, `revokeSingleSession()` & `logoutCurrentSession()` in `backend/controllers/authSession.js`.
-- **How it works:**
-  - Verifies session ownership (`session.userId === callerUserId`) and deletes the target device's `accessToken`, `refreshToken`, and `sessionId` from Redis immediately.
-  - `Navbar` Logout calls `POST /auth/logout` to revoke only the current device session.
-- **Frontend:** Each device row in `/profile` has a **Revoke** (or **Logout** for current device) button.
-
-### 5. Logout From All Devices (`POST /auth/logout-all`)
-- **Backend:** `revokeAllSessions()` in `backend/utils/sessionManager.js`, `logoutAllDevices()` in `backend/controllers/authSession.js`.
-- **How it works:**
-  - Iterates all `sessionId`s in `auth:user_sessions:<userId>`, deletes every device's `accessToken`, `refreshToken`, and session record in Redis, and clears `User.token` in MongoDB.
-- **Frontend:** `/profile` includes a **Logout All Devices** button that revokes all sessions and redirects to `/login`.
+This document is the unified technical reference and changelog for **ConnectEach**, covering the full technology stack (why each technology is used and where it is applied) along with every implementation stage from Dockerization and Redis caching to Real-Time Socket.IO, Brevo Emails, and the Python FastAPI RAG foundation.
 
 ---
 
-## Modified & Added Files
-- **Added:** `backend/utils/sessionManager.js`, `backend/controllers/authSession.js`, `backend/routes/auth_routes.js`, `UPDATE_LOG.md`
-- **Updated (Backend):** `backend/controllers/user.js`, `backend/controllers/posts.js`, `backend/controllers/team.js`, `backend/server.js`
-- **Updated (Frontend):** `frontend/src/config/index.jsx`, `frontend/src/config/redux/action/authAction/index.js`, `frontend/src/component/Navbar/index.jsx`, `frontend/src/pages/profile/index.jsx`
+## End-to-End Tech Stack & Why Each Technology Is Used
 
-
----
-
-## Real-Time Presence, Team Chat & Live Notifications (Redis + Socket.IO)
-
-### 1. Real-Time User Presence (Redis + Socket.IO)
-- **Backend:** `backend/utils/presenceManager.js` & `backend/utils/socketServer.js`.
-- **How it works:**
-  - Socket.IO authenticates every WebSocket connection via `findUserByToken(token)` and joins the user to a personal room (`user:<userId>`).
-  - Redis tracks active socket IDs per user (`presence:sockets:<userId>`), the global online set (`presence:online`), and `lastSeen` timestamps (`presence:last_seen:<userId>` with 30-day TTL).
-  - Supports multiple tabs/devices per user: a user only transitions to offline when their **last** socket disconnects, broadcasting `presence:update` (`{ userId, online, lastSeen }`) in real time.
-- **Frontend:** `frontend/src/context/SocketContext.jsx` maintains `presenceMap` and `queryPresence(userIds)`. Online/offline status dots and `Last seen` timestamps are rendered in Team Details (`frontend/src/pages/team/[teamId].jsx`) and My Connections (`frontend/src/pages/myConnections/index.jsx`).
-
-### 2. Real-Time Team Chat, Typing Indicators & Team Activity
-- **Backend:** `backend/controllers/team.js` & `backend/utils/socketServer.js`.
-- **How it works:**
-  - Team members join `team:<teamId>` rooms via `team:join` and leave via `team:leave`.
-  - `postChat` emits `team:new_message` (populated message) and `team:activity` so chat updates live without refreshing the page.
-  - `deleteChat`, `addTeamMembers`, `removeTeamMember`, and `deleteTeam` emit `team:message_deleted`, `team:members_updated`, `team:activity`, and `team:deleted`.
-  - `team:typing` relays typing status (`isTyping: true/false`) to other members in the team room.
-- **Frontend:** `frontend/src/config/redux/reducer/teamReducer/index.js` (`appendTeamMessage`, `removeTeamMessage`) and `frontend/src/pages/team/[teamId].jsx` render live messages, typing indicators (`"<Name> is typing..."` with 2s debounce), and team activity pills.
-
-### 3. Live Connection Request Notifications & Unified Global Banner
-- **Backend:** `backend/controllers/user.js` (`sendConnectionRequest`, `acceptConnectionRequest`).
-- **How it works:**
-  - Sending or accepting a connection request emits `connection:request_received` / `connection:request_accepted` and `notification:new` directly to the recipient's `user:<userId>` room.
-- **Frontend:**
-  - `frontend/src/context/SocketContext.jsx` listens for `connection:request_received`, `connection:request_accepted`, and `notification:new`, automatically refreshing connection state in Redux and pushing live toast notifications.
-  - `frontend/src/layout/DashBoardLayout/index.jsx` optimizes the previous 3 overlapping `fixed top-5` message divs into a **unified, stacked Toast & Notification shower** supporting errors, successes, and clickable real-time notifications.
-
+| Layer | Technology | Application in ConnectEach | Why It Was Used |
+| --- | --- | --- | --- |
+| **Frontend** | **Next.js 15 (Pages Router)** + **React 19** | `frontend/src/pages/*` (`dashboard`, `discover`, `profile`, `teams`, `myConnections`, `team/[teamId]`, `viewProfilePage/[username]`) | Combines client-side interactivity with Server-Side Rendering (`getServerSideProps`) and `output: "standalone"` for minimal production Docker images. |
+| **State & HTTP** | **Redux Toolkit** + **Axios** | `frontend/src/config/index.jsx` & `frontend/src/config/redux/*` | Centralizes async state, switches between `NEXT_PUBLIC_API_URL` (browser) and `INTERNAL_API_URL` (SSR inside Docker), and handles automatic token refresh on expired sessions. |
+| **Styling** | **Tailwind CSS v4** | `frontend/src/**/*` | Rapid, consistent responsive UI styling without heavy CSS maintenance. |
+| **Main Backend** | **Node.js 22 (ESM)** + **Express.js 4** | `backend/server.js`, `routes/*`, `controllers/*` | Fast REST API server for authentication, authorization, profiles, posts, teams, connections, and media uploads. |
+| **Primary Database** | **MongoDB Atlas** + **Mongoose 8** | `backend/models/*` (`users`, `profiles`, `posts`, `comments`, `teams`, `connectionrequests`) | Flexible document model for nested arrays (`skills`, `education`, `pastWork`, `teams.chat[]`) with cloud persistence via `ATLASDB_URL` (active primary DB: `test`). |
+| **In-Memory Store** | **Redis 7 (Alpine)** + **`redis` client** | `backend/utils/redisClient.js`, `cache.js`, `profileCache.js`, `sessionManager.js`, `presenceManager.js` | Sub-millisecond caching, distributed rate-limit counters, multi-device refresh-token sessions, real-time presence tracking, and daily email deduplication locks. |
+| **Rate Limiting** | **express-rate-limit** + **rate-limit-redis** | `backend/middleware/rateLimiter.js` | Distributed, persistent rate limiting across endpoints (login, register, search, posts, comments, connections, general API) with fail-open resilience. |
+| **Real-Time** | **Socket.IO** (`socket.io` + `socket.io-client`) | `backend/utils/socketServer.js`, `frontend/src/context/SocketContext.jsx` | Bi-directional WebSockets for live team chat, typing indicators, team activity updates, online/offline presence, and real-time connection notifications. |
+| **Transactional Email** | **Brevo v3 SMTP API** | `backend/utils/emailService.js` | Reliable REST-based transactional email delivery for connection requests and first-of-day team chat alerts. |
+| **Media & PDFs** | **Multer**, **Sharp**, **PDFKit** | `backend/controllers/user.js` & `uploads/` | File upload handling, native image processing, and dynamic PDF resume generation (`/download-resume`). |
+| **AI / RAG Service** | **Python 3.13** + **FastAPI** + **Pydantic v2** | `ai-services/app/*` | Dedicated microservice for the Retrieval-Augmented Generation (RAG) pipeline, embeddings, semantic retrieval, and LLM orchestration. |
+| **Vector & AI Storage** | **PyMongo 4 (Sync & `AsyncMongoClient`)** + **MongoDB Atlas Vector Search** | `ai-services/app/db/*`, `ai-services/scripts/setup_knowledge_chunks.py` | Direct, Mongoose-independent access to `knowledge_chunks` in the primary Atlas database with strict JSON Schema validation and future vector search. |
+| **LLM Inference** | **Groq AI API** | `backend/routes/ai_routes.js` & `ai-services/` | Ultra-low-latency LLM inference for bio polishing, post/profile summarization, and upcoming RAG answer generation. |
+| **Containers** | **Docker** & **Docker Compose** | `docker-compose.yml`, `*/Dockerfile` | Reproducible multi-service orchestration on `connecteach-network` with health checks, non-root users, and persistent volumes. |
 
 ---
 
-## Transactional Email Notifications (Brevo + Redis) & Stability Fixes
+## Stage 1: Dockerization & Service Networking
 
-### 1. Brevo Email Service (`backend/utils/emailService.js`)
-- **Configuration:** Added `BREVO_API_KEY`, `BREVO_SENDER_EMAIL`, `BREVO_SENDER_NAME`, and `FRONTEND_URL` to `backend/.env` and documented them in `.env.example`.
-- **Connection Request Email (`sendConnectionRequestEmail`):** Triggered non-blockingly from `POST /send-connection-request` (`backend/controllers/user.js`), sending a professional HTML/text email to the recipient with a direct link to `/myConnections`.
-- **First Daily Team Chat Email (`sendDailyTeamMessageEmailIfFirst`):** Triggered non-blockingly from `POST /post-chat` (`backend/controllers/team.js`). Uses an atomic Redis `SET email:team_daily:<teamId>:<YYYY-MM-DD> "1" NX EX <secondsUntilMidnight>` lock so only the first message of the day in a team emails the other team members and team creator.
+1. **Multi-Stage Next.js Build (`frontend/Dockerfile`)**
+   - **`deps` stage:** Installs dependencies with `npm ci`.
+   - **`builder` stage:** Bakes `NEXT_PUBLIC_API_URL` into the client bundle and builds Next.js `output: "standalone"`.
+   - **`runner` stage:** Minimal `node:22-alpine` image running as non-root `nextjs` user.
+2. **Backend Image (`backend/Dockerfile`)**
+   - Uses `node:22-slim` (Debian/glibc) so native C++ addons (**Sharp**, **Bcrypt**) run reliably.
+   - Runs as non-root `node` user with writable `/app/uploads` and `/health` `HEALTHCHECK`.
+3. **Docker Compose (`docker-compose.yml`)**
+   - Orchestrates `redis`, `backend`, and `frontend` on `connecteach-network`.
+   - **Redis Security:** Port `6379` is exposed **only** inside `connecteach-network` (not published to host ports).
+   - **Atlas Integration:** `backend` loads `ATLASDB_URL`, `GROQ_API_KEY`, and `BREVO_*` from `backend/.env`.
 
-### 2. Stability & UX Fixes
-- **Seamless Token Refresh on 404 (`frontend/src/config/index.jsx`):** Extended the Axios interceptor to also trigger `/auth/refresh` on token-related `404` responses (including `FormData` retries).
-- **Rate Limit Redirect Fix (`frontend/src/config/redux/action/authAction/index.js`):** Prevented `getAboutUser` from dispatching `setTokenIsNotThere()` on `429` or `5xx` responses so hitting rate limits no longer redirects users to `/login`.
-- **Null-Safety Guards (`viewProfilePage/[username].jsx`, `discover/index.jsx`, `myConnections/index.jsx`, `team/[teamId].jsx`):** Guarded against null/unpopulated `userId` or `connectionId` references in connection lists, posts, and the Add Member modal.
-- **Redis Pattern Invalidation Fix (`backend/utils/cache.js`):** Handled `redis` v5 `scanIterator` array batches in `invalidateCacheByPattern`.
+---
+
+## Stage 2: Redis Connection, Caching & Cache Invalidation
+
+1. **Connection Manager (`backend/utils/redisClient.js`)**
+   - Configures singleton `redis` client via `REDIS_URL` (or `REDIS_HOST`/`REDIS_PORT`/`REDIS_PASSWORD`) with reconnect backoff, fail-open error handling, `pingRedis()` for `/health`, and graceful `disconnectRedis()` on `SIGINT`/`SIGTERM`.
+2. **Reusable Cache Utility (`backend/utils/cache.js`)**
+   - Provides `getCache`, `setCache` (configurable TTL), `invalidateCache`, `invalidateCacheByPattern` (non-blocking `SCAN` via `scanIterator`), and `getOrSetCache`.
+3. **Safe Profile Caching & Invalidation (`backend/utils/profileCache.js`, `backend/controllers/user.js`)**
+   - **Cached endpoints** (with `X-Cache: HIT/MISS`):
+     - `GET /get-all-profiles` → `profiles:all` (`120s` TTL)
+     - `GET /getUserProfile?username=...` → `profiles:user:<username>` (`180s` TTL)
+     - `GET /search-users?userData=...` → `profiles:search:<query>` (`60s` TTL)
+   - **Sensitive Data Protection (`sanitizeProfileForCache`):** Strips `password`, `token`, `active`, and `__v` before caching.
+   - **Intentionally Uncached:** `register`, `login`, `getUserAndProfile` (`?token=...`), `getConnectionRequests`, and `myConnections`.
+   - **Invalidation (`invalidateProfileCaches`):** Triggered on `register`, `uploadProfilePicture`, `uploadBackgroundImage`, `updateUserProfile`, `updateProfileData`, `deleteEducation`, `deleteWorkHistory`, `addSkills`, and `removeSkills`.
+
+---
+
+## Stage 3: Redis-Backed Distributed Rate Limiting
+
+Implemented in `backend/middleware/rateLimiter.js` using `express-rate-limit` + `rate-limit-redis` with `passOnStoreError: true`:
+
+| Policy | Route / Scope | Limit | Window | Redis Key Prefix |
+| --- | --- | --- | --- | --- |
+| **Login** | `POST /login` | 5 requests | 15 minutes | `rl:login:` |
+| **Registration** | `POST /register` | 5 requests | 1 hour | `rl:register:` |
+| **User Search** | `GET /search-users` | 30 requests | 1 minute | `rl:user-search:` |
+| **Post Creation** | `POST /upload-post` | 10 requests | 1 minute | `rl:post-create:` |
+| **Comment Creation** | `POST /comment` | 20 requests | 1 minute | `rl:comment-create:` |
+| **Connection Requests** | `POST /send-connection-request` | 10 requests | 1 minute | `rl:connection-request:` |
+| **General API** | All other routes (skips `/health`) | 100 requests | 1 minute | `rl:general:` |
+
+`backend/server.js` exposes `X-Cache`, `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset`, and `Retry-After` via CORS `exposedHeaders`.
+
+---
+
+## Stage 4: Advanced Authentication & Multi-Device Session Management
+
+Upgraded from single-token MongoDB sessions to Redis-backed multi-device sessions (`backend/utils/sessionManager.js`, `backend/controllers/authSession.js`, `backend/routes/auth_routes.js`):
+
+1. **Refresh Token Rotation (`POST /auth/refresh`):** `POST /login` issues a short-lived `accessToken` (`15m`) and a `refreshToken` (`7d`, stored as a SHA-256 hash). Refreshing invalidates the old `accessToken`, marks the old `refreshToken` as `"used"`, and issues a new pair. Frontend `frontend/src/config/index.jsx` auto-rotates via a `refreshPromise` mutex on `401` or token-expired `404` responses.
+2. **Token Reuse Detection:** Replaying a `"used"` refresh token returns `401 TOKEN_REUSE_DETECTED` and immediately revokes the entire compromised session.
+3. **Multiple Device Session Tracking (`GET /auth/sessions`):** Tracks `sessionId`, `deviceName`, `ip`, `createdAt`, and `lastActiveAt` per device; `findUserByToken(token)` replaces `User.findOne({ token })` across `user.js`, `posts.js`, and `team.js`. Rendered in `/profile`.
+4. **Individual Session Revocation (`DELETE /auth/sessions/:sessionId`, `POST /auth/logout`):** Verifies session ownership and revokes a single device immediately.
+5. **Logout From All Devices (`POST /auth/logout-all`):** Revokes all active sessions for the user across all devices.
+
+---
+
+## Stage 5: Real-Time Presence, Team Chat & Live Notifications (Redis + Socket.IO)
+
+1. **User Presence (`backend/utils/presenceManager.js`, `backend/utils/socketServer.js`):**
+   - Authenticates WebSockets via `findUserByToken(token)` and joins `user:<userId>`.
+   - Tracks active sockets (`presence:sockets:<userId>`), online set (`presence:online`), and `lastSeen` (`presence:last_seen:<userId>`).
+   - Broadcasts `presence:update` only when the first socket connects or the last socket disconnects.
+2. **Real-Time Team Chat & Activity (`backend/controllers/team.js`, `frontend/src/pages/team/[teamId].jsx`):**
+   - Emits `team:new_message`, `team:message_deleted`, `team:members_updated`, `team:activity`, `team:deleted`, and `team:typing` inside `team:<teamId>` rooms.
+3. **Live Connection Notifications & Unified Global Banner (`frontend/src/context/SocketContext.jsx`, `frontend/src/layout/DashBoardLayout/index.jsx`):**
+   - Emits `connection:request_received`, `connection:request_accepted`, and `notification:new` to `user:<userId>`.
+   - Consolidated the 3 overlapping Redux message banners into one stacked Toast & Notification shower.
+
+---
+
+## Stage 6: Transactional Email Notifications (Brevo + Redis) & Stability Fixes
+
+1. **Brevo Email Service (`backend/utils/emailService.js`):**
+   - Configured `BREVO_API_KEY`, `BREVO_SENDER_EMAIL=updates.connecteach@gmail.com`, `BREVO_SENDER_NAME=ConnectEach`, and `FRONTEND_URL`.
+   - **Connection Request Email:** Sent non-blockingly from `POST /send-connection-request` with a link to `/myConnections`.
+   - **First Daily Team Chat Email:** Sent non-blockingly from `POST /post-chat` using an atomic Redis `SET email:team_daily:<teamId>:<YYYY-MM-DD> "1" NX EX <secondsUntilMidnight>` lock so only the first message of the day emails team members.
+2. **Frontend Stability Fixes:**
+   - Prevented `getAboutUser` from clearing tokens on `429` / `5xx` errors (`authAction/index.js`).
+   - Added null-safety guards for unpopulated `userId`/`connectionId` references in `viewProfilePage/[username].jsx`, `discover/index.jsx`, `myConnections/index.jsx`, and `team/[teamId].jsx`.
+
+---
+
+## Stage 7: Python + FastAPI `ai-services` & MongoDB Atlas RAG Foundation
+
+1. **FastAPI Microservice (`ai-services/`):**
+   - Industry-standard structure: `app/main.py` (lifespan + CORS), `app/core/config.py` (`pydantic-settings`), `app/core/logging.py`, `app/api/v1/health.py`, `app/api/v1/rag.py`, `app/services/` (`embeddings.py`, `retriever.py`, `llm.py`), `Dockerfile`, `requirements.txt`, `pyproject.toml`, and `tests/`.
+   - Uses PyMongo's native `AsyncMongoClient` (`app/db/mongodb.py`) connected to the same MongoDB Atlas cluster (`test` database) used by Express.
+2. **`knowledge_chunks` Collection (`test.knowledge_chunks`):**
+   - **Pydantic Data Contract (`app/schemas/knowledge_chunk.py`):** Enforces `accessScope` (`team` requires `teamId`; `private` requires `ownerUserId` and forbids `teamId`), `sourceType` (`chat_message`, `post`, `comment`, `profile`, `document`), nullable embedding fields until model selection, and `chunkIndex < chunkCount`.
+   - **Repository (`app/db/knowledge_chunks_repo.py`):** Idempotent `upsert_chunk`, `deactivate_stale_chunks`, `delete_by_source`, and scoped queries.
+   - **Idempotent Atlas Setup (`scripts/setup_knowledge_chunks.py`):** Created `knowledge_chunks` in Atlas `test` DB with `strict` `$jsonSchema` validation and 5 normal indexes (`idx_source_lookup`, `idx_source_version`, `idx_team_scope`, `idx_private_scope`, `uq_chunk_identity`).
+   - **Atlas Vector Search Template (`app/db/atlas_vector_index_template.json`):** Ready to deploy once the embedding model and vector dimensions are finalized.
+   - **Tests:** `pytest -v` in `ai-services/` passes all 5 tests (`test_health.py` + `test_knowledge_chunks.py`).
